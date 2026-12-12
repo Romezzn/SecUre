@@ -28,10 +28,65 @@ function Invoke-SUTweak {
     }
     $scripts = if ($Undo) { @($tw.UndoScript) } else { @($tw.InvokeScript) }
     foreach ($s in ($scripts | Where-Object { $_ })) {
-        & ([scriptblock]::Create($s))
+        # Errores visibles: cmdlets con Stop y comandos nativos (auditpol, netsh) por codigo de salida
+        $global:LASTEXITCODE = 0
+        $out = & {
+            $ErrorActionPreference = 'Stop'
+            & ([scriptblock]::Create($s))
+        }
+        if ($global:LASTEXITCODE -ne 0) {
+            $msg = (@($out) | ForEach-Object { [string]$_ } | Where-Object { $_.Trim() }) -join ' '
+            throw "fallo '$s' (codigo $global:LASTEXITCODE) $msg"
+        }
     }
     $verb = if ($Undo) { 'Deshecho' } else { 'Aplicado' }
     Write-SULog "$verb ajuste de hardening: $($tw.Content)"
+    if (-not $Undo) {
+        $ok = Test-SUTweak -Tweak $tw
+        if ($ok -eq $false) {
+            throw 'se ejecuto sin errores pero sigue sin aplicarse. Normalmente es porque una directiva de grupo (GPO) del dominio controla este ajuste y lo sobrescribe: revisalo con "gpresult /h informe.html".'
+        }
+    }
+}
+
+function Get-SUAuditSettings {
+    # GUID de subcategoria -> 0 nada, 1 aciertos, 2 errores, 3 ambos (independiente del idioma)
+    $h = @{}
+    $tmp = Join-Path $env:TEMP ("su-audit-{0}.csv" -f [guid]::NewGuid().ToString('N'))
+    try {
+        auditpol.exe /backup /file:"$tmp" 2>&1 | Out-Null
+        if (Test-Path $tmp) {
+            # Columnas por posicion (las cabeceras pueden venir traducidas): 3 = GUID, 6 = valor
+            $rows = Get-Content -Path $tmp | Select-Object -Skip 1 | ConvertFrom-Csv -Header 'M', 'T', 'S', 'G', 'I', 'E', 'V'
+            foreach ($r in $rows) {
+                $g = [string]$r.G
+                $v = 0
+                if ($g -match '^\{[0-9A-Fa-f-]+\}$' -and [int]::TryParse([string]$r.V, [ref]$v)) { $h[$g.ToUpperInvariant()] = $v }
+            }
+        }
+    } catch {} finally { Remove-Item $tmp -Force -ErrorAction SilentlyContinue }
+    return $h
+}
+
+function Test-SUAuditTweak {
+    # Comprueba un ajuste formado por lineas "auditpol /set": $null si no es de ese tipo o no se puede leer
+    param([Parameter(Mandatory)]$Tweak, $Current)
+    $want = @(foreach ($l in @($Tweak.InvokeScript)) {
+            if ([string]$l -match "auditpol\s+/set\s+/subcategory:'?(\{[0-9A-Fa-f-]+\})'?(.*)$") {
+                $guid = $Matches[1].ToUpperInvariant(); $opts = $Matches[2]; $v = 0
+                if ($opts -match '/success:enable') { $v = $v -bor 1 }
+                if ($opts -match '/failure:enable') { $v = $v -bor 2 }
+                [pscustomobject]@{ Guid = $guid; Bits = $v }
+            }
+        })
+    if ($want.Count -eq 0) { return $null }
+    if (-not $Current) { $Current = Get-SUAuditSettings }
+    if ($Current.Count -eq 0) { return $null }
+    foreach ($w in $want) {
+        if (-not $Current.ContainsKey($w.Guid)) { return $null }
+        if (($Current[$w.Guid] -band $w.Bits) -ne $w.Bits) { return $false }
+    }
+    return $true
 }
 
 function Invoke-SUTweaks {
@@ -56,9 +111,14 @@ function Invoke-SUTweaks {
 
 function Test-SUTweak {
     # $true aplicado, $false no aplicado, $null desconocido
-    param([Parameter(Mandatory)]$Tweak)
+    param([Parameter(Mandatory)]$Tweak, $Audit)
     try {
         if ($Tweak.Check) { return [bool](& ([scriptblock]::Create($Tweak.Check))) }
+        $a = Test-SUAuditTweak -Tweak $Tweak -Current $Audit
+        if ($null -ne $a) {
+            if (-not $a) { return $false }
+            if (@($Tweak.Registry | Where-Object { $_ }).Count -eq 0) { return $true }
+        }
         $regs = @($Tweak.Registry | Where-Object { $_ })
         if ($regs.Count -eq 0) { return $null }
         foreach ($r in $regs) {
@@ -72,6 +132,7 @@ function Test-SUTweak {
 
 function Get-SUTweakStatus {
     $h = @{}
-    foreach ($t in (Get-SUTweaks)) { $h[$t.Key] = Test-SUTweak -Tweak $t }
+    $audit = Get-SUAuditSettings
+    foreach ($t in (Get-SUTweaks)) { $h[$t.Key] = Test-SUTweak -Tweak $t -Audit $audit }
     return $h
 }

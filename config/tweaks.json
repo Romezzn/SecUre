@@ -55,16 +55,18 @@
     "Recommended": true,
     "InvokeScript": [ "Set-NetFirewallProfile -All -Enabled True" ],
     "UndoScript": [],
-    "Check": "@(Get-NetFirewallProfile | Where-Object { -not $_.Enabled }).Count -eq 0"
+    "Check": "@(Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object { [string]$_.Enabled -ne 'True' }).Count -eq 0"
   },
   "SU_FirewallLog": {
     "Content": "Registrar paquetes descartados (necesario para escaneo de puertos)",
     "Description": "Activa el log de paquetes bloqueados del Firewall (pfirewall.log, 32 MB). SecUre lo analiza para detectar escaneos de puertos y puertos trampa.",
     "Category": "Firewall",
     "Recommended": true,
-    "InvokeScript": [ "Set-NetFirewallProfile -All -LogBlocked True -LogMaxSizeKilobytes 32767 -LogFileName '%systemroot%\\system32\\LogFiles\\Firewall\\pfirewall.log'" ],
+    "InvokeScript": [
+      "try { Set-NetFirewallProfile -All -LogBlocked True -LogMaxSizeKilobytes 32767 -LogFileName '%systemroot%\\system32\\LogFiles\\Firewall\\pfirewall.log' -ErrorAction Stop } catch { netsh advfirewall set allprofiles logging droppedconnections enable | Out-Null; netsh advfirewall set allprofiles logging maxfilesize 32767 | Out-Null; if ($LASTEXITCODE) { throw $_ } }"
+    ],
     "UndoScript": [ "Set-NetFirewallProfile -All -LogBlocked False" ],
-    "Check": "@(Get-NetFirewallProfile | Where-Object { $_.LogBlocked -ne 'True' }).Count -eq 0"
+    "Check": "@(Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object { [string]$_.LogBlocked -ne 'True' }).Count -eq 0"
   },
   "SU_ICMPRedirect": {
     "Content": "Ignorar ICMP Redirect y enrutamiento de origen",
