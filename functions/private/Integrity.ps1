@@ -184,7 +184,33 @@ function Invoke-SUIntegrityCheck {
             $sev = if ($critical -contains $g.Name) { 'Critical' } else { 'Warning' }
             $lines = @($g.Group | Select-Object -First 8 | ForEach-Object { "[$($_.Change)] $($_.Detail)" })
             if ($g.Count -gt 8) { $lines += "... y $($g.Count - 8) cambios más" }
-            Send-SUAlert -Severity $sev -Category 'Integridad' -Title "Cambios detectados en $($g.Name) ($($g.Count))" -Message ($lines -join "`n")
+            $kinds = @($g.Group | Group-Object Change | ForEach-Object { "$($_.Count) $($_.Name.ToLower())" }) -join ', '
+            $items = @($g.Group | Select-Object -First 3 | ForEach-Object { $_.Item }) -join ', '
+            $why = switch ($g.Name) {
+                'LocalAdmins' { 'Cambios en el grupo Administradores: alguien puede haber obtenido control total del servidor.' }
+                'FirewallProfiles' { 'Cambios en los perfiles del Firewall pueden dejar el servidor expuesto.' }
+                'FirewallRules' { 'Una regla nueva o modificada puede abrir un puerto a Internet.' }
+                'Defender' { 'Cambios en Defender (exclusiones, protección) pueden permitir que el malware pase desapercibido.' }
+                'AuditPolicy' { 'Cambios en la auditoría pueden ocultar la actividad de un atacante.' }
+                'SecurityRegistry' { 'Claves del registro de seguridad (RDP, LSA, UAC, accesibilidad) usadas por atacantes para persistir o robar credenciales.' }
+                'HostsFile' { 'El archivo hosts puede redirigir dominios legítimos a servidores del atacante.' }
+                'Services' { 'Servicios nuevos o modificados son una vía típica de persistencia.' }
+                'ScheduledTasks' { 'Las tareas programadas se usan para ejecutar código malicioso de forma periódica.' }
+                'Autoruns' { 'Los programas de inicio automático se usan para mantener el acceso tras reiniciar.' }
+                'ListeningPorts' { 'Un puerto nuevo en escucha puede ser un servicio expuesto o una puerta trasera.' }
+                default { 'La configuración ya no coincide con la línea base aprobada.' }
+            }
+            Send-SUAlert -Severity $sev -Category 'Integridad' -Title "Cambios detectados en $($g.Name) ($($g.Count))" -Message ($lines -join "`n") `
+                -Summary (Get-SUShortText "$kinds en $($g.Name): $items") -Details ([ordered]@{
+                    Que           = "La configuración de $($g.Name) ha cambiado respecto a la línea base: $kinds."
+                    Quien         = 'Las instantáneas de configuración no registran el autor; busca en las alertas de Intrusión de la misma hora (eventos 4720, 4732, 7045, 4698...).'
+                    Donde         = "Servidor $env:COMPUTERNAME - categoría $($g.Name)"
+                    Cuando        = "Detectado en la comprobación de $((Get-Date).ToString('dd/MM/yyyy HH:mm')) (línea base anterior como referencia)."
+                    Como          = ($lines -join "`n")
+                    PorQue        = $why
+                    Accion        = 'Solo aviso. Firewall y Defender se corrigen solos si la auto-corrección está activada.'
+                    Recomendacion = 'Si los cambios son legítimos, pulsa "Aceptar estado actual como línea base" en Integridad; si no, revísalos y deshazlos.'
+                })
         }
     }
     $state.IntegrityDiffHash = $hash

@@ -20,6 +20,9 @@ El `secure.ps1` compilado es 100 % ASCII (las tildes van escapadas), así que fu
 | Módulo | Cómo funciona |
 |---|---|
 | **Bloqueo automático de IPs** | Reglas `SecUre-Block-In-NNN` del Firewall de Windows (1000 direcciones por regla), con expiración y **reincidencia** (tras N bloqueos → permanente). |
+| **Bloqueos existentes** | Detecta las IPs que ya estaban bloqueadas por otras reglas del Firewall (manuales, IPBan, RdpGuard...) y las muestra con su país y el motivo real (descripción de la regla + intentos fallidos encontrados en los registros). Al desbloquearlas desde SecUre se quitan también de esa regla. |
+| **País de origen** | Base IP → país sin conexión (ip-location-db, CC0), se descarga una vez y se actualiza cada 7 días; búsqueda en milisegundos. |
+| **Detalle de alertas y bloqueos** | La tabla muestra un resumen de una línea; al pulsar una fila se abre a la derecha el desglose: qué ha pasado, quién, dónde, cuándo, cómo, por qué, qué ha hecho SecUre y qué puedes hacer. |
 | **Fuerza bruta** | Lee el Visor de eventos: 4625 (RDP/SMB/Windows), 4771 (Kerberos en DC), RdpCoreTS 140 (RDP con NLA), SQL Server 18456, OpenSSH. Las fuentes se definen en `config/settings.json` y se pueden ampliar. |
 | **DDoS / inundación** | Cuenta conexiones TCP entrantes y SYN medio abiertas por IP; alerta de SYN flood global. |
 | **Escaneo de puertos + puertos trampa** | Analiza `pfirewall.log` (paquetes descartados): N puertos distintos en X minutos → bloqueo. Puertos trampa → bloqueo al primer intento. |

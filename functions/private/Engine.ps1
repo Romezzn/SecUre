@@ -92,6 +92,12 @@ function Invoke-SUEngineCycle {
     if ($cfg.Feeds.Enabled -and ($now - (Get-SUStateDate 'LastFeedUpdate')).TotalHours -ge [int]$cfg.Feeds.RefreshHours) {
         Invoke-SUStep 'Listas de reputación' { Update-SUFeedRules } | Out-Null
     }
+    if (($now - (Get-SUStateDate 'LastExternalSync')).TotalMinutes -ge [Math]::Max(5, [int]$cfg.Firewall.ExistingRulesMinutes)) {
+        # Base IP->país (se descarga/actualiza aquí, no en la detección), IPs ya bloqueadas por otras reglas y país/detalle de los bloqueos
+        Invoke-SUStep 'Base IP->país' { [void](Get-SUIpCountryDb -Family 'v4'); if (@((Get-SUBlockList).Entries | Where-Object { $_ -and ([string]$_.Ip).Contains(':') }).Count) { [void](Get-SUIpCountryDb -Family 'v6') } } | Out-Null
+        $r.Existentes = Invoke-SUStep 'Bloqueos existentes' { Sync-SUExternalBlocks }
+        Invoke-SUStep 'Detalle de bloqueos' { Update-SUBlockDetails } | Out-Null
+    }
     Invoke-SUStep 'Salud de reglas' { Test-SURuleHealth } | Out-Null
     Invoke-SUStep 'Mantenimiento' { Limit-SUEventsFile } | Out-Null
     $sw.Stop()

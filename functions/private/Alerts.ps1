@@ -13,17 +13,23 @@ function Send-SUAlert {
         [string]$Category = 'General',
         [Parameter(Mandatory)][string]$Title,
         [string]$Message = '',
-        [string]$Ip = ''
+        [string]$Ip = '',
+        # Resumen de una línea para la tabla y desglose para el panel de detalle
+        [string]$Summary = '',
+        [System.Collections.IDictionary]$Details
     )
+    if (-not $Summary) { $Summary = Get-SUShortText $Message }
     $evt = [ordered]@{
         Time     = Get-SUNowText
         Severity = $Severity
         Category = $Category
         Title    = $Title
+        Summary  = $Summary
         Message  = $Message
         Ip       = $Ip
         Computer = $env:COMPUTERNAME
     }
+    if ($Details) { $evt.Details = $Details }
     try {
         $line = ConvertTo-Json -InputObject $evt -Compress -Depth 4
         [IO.File]::AppendAllText((Get-SUPath 'Events'), $line + [Environment]::NewLine, (New-Object Text.UTF8Encoding($false)))
@@ -53,6 +59,10 @@ function Send-SUWebhook {
 
     $icon = switch ($AlertEvent.Severity) { 'Critical' { '[CRITICO]' } 'Warning' { '[AVISO]' } default { '[INFO]' } }
     $text = "$icon $($AlertEvent.Computer) - $($AlertEvent.Title)`n$($AlertEvent.Message)"
+    if ($AlertEvent.Contains('Details') -and $AlertEvent.Details) {
+        $rows = Get-SUDetailRows -Item ([pscustomobject]@{ Details = $AlertEvent.Details })
+        $text = "$icon $($AlertEvent.Computer) - $($AlertEvent.Title)`n" + (($rows | ForEach-Object { "$($_.Label): $($_.Text)" }) -join "`n")
+    }
     if ($text.Length -gt 1900) { $text = $text.Substring(0, 1900) + '...' }
     switch ($n.WebhookType) {
         'Discord'  { $body = @{ content = $text } }

@@ -97,6 +97,38 @@ $sync.BtnPanic.Add_Click({
         }
     })
 $sync.BtnRefreshAlerts.Add_Click({ Update-SUDashboard })
+$sync.AlertsGrid.Add_SelectionChanged({
+        $row = $sync.AlertsGrid.SelectedItem
+        if (-not $row) { return }   # el refresco periódico quita la selección: el panel se queda como está
+        $sync.AlertDetailItem = $row.Raw
+        Show-SUDetail -Prefix 'Alert' -Item $row.Raw -Title "[$($row.Severity)] $($row.Title)"
+        $hasIp = [bool]($row.Raw.PSObject.Properties['Ip'] -and $row.Raw.Ip)
+        $sync.BtnAlertDetailBlock.IsEnabled = $hasIp; $sync.BtnAlertDetailAllow.IsEnabled = $hasIp
+    })
+$sync.BtnAlertDetailClose.Add_Click({ $sync.AlertDetailPanel.Visibility = 'Collapsed'; $sync.AlertsGrid.UnselectAll() })
+$sync.BtnAlertDetailCopy.Add_Click({ if ($sync.AlertDetailText) { [System.Windows.Clipboard]::SetText($sync.AlertDetailText); Set-SUStatus 'Detalle copiado al portapapeles.' } })
+$sync.BtnAlertDetailBlock.Add_Click({
+        $a = $sync.AlertDetailItem
+        if (-not $a -or -not $a.Ip) { return }
+        $ip = [string]$a.Ip
+        if (-not (Confirm-SU "¿Bloquear $ip de forma permanente?")) { return }
+        Invoke-SUBackground -BusyText "Bloqueando $ip..." -ArgumentList @($ip, [string]$a.Title) -ScriptBlock {
+            param($ip, $title)
+            Add-SUBlock -Ip $ip -Reason "Bloqueo manual desde la alerta: $title" -Source 'Manual' -Details @{ Como = "Bloqueada a mano por $env:USERDOMAIN\$env:USERNAME desde el detalle de una alerta."; PorQue = "Alerta: $title" }
+        } -OnComplete {
+            param($r, $e)
+            if (-not $e -and -not (@($r)[0])) { Show-SUMessage 'No se bloqueó: ya estaba bloqueada o está protegida (excepciones, IP propia o red privada).' -Icon Warning }
+            Update-SUBlocksGrid; Update-SUDashboard
+        }
+    })
+$sync.BtnAlertDetailAllow.Add_Click({
+        $a = $sync.AlertDetailItem
+        if (-not $a -or -not $a.Ip) { return }
+        $ip = [string]$a.Ip
+        if (-not (Confirm-SU "¿Añadir $ip a excepciones? Nunca se bloqueará y se desbloquea si lo estaba.")) { return }
+        try { [void](Add-SUWhitelist -Address $ip -Comment "Desde la alerta: $($a.Title)") } catch { Show-SUMessage $_.Exception.Message -Icon Error; return }
+        Update-SUWhitelistGrid; Update-SUBlocksGrid; Update-SUDashboard; Invoke-SURebuildListRules
+    })
 
 # --------------------------------------- Bloqueos ----------------------------------------
 $sync.BtnBlock.Add_Click({
@@ -131,6 +163,28 @@ $sync.BtnClearBlocks.Add_Click({
         }
     })
 $sync.BtnRefreshBlocks.Add_Click({ Update-SUBlocksGrid })
+$sync.BlocksGrid.Add_SelectionChanged({
+        $row = $sync.BlocksGrid.SelectedItem
+        if (-not $row) { return }
+        Show-SUDetail -Prefix 'Block' -Item $row.Raw -Title "$($row.Ip) - $($row.Origin)"
+    })
+$sync.BtnBlockDetailClose.Add_Click({ $sync.BlockDetailPanel.Visibility = 'Collapsed'; $sync.BlocksGrid.UnselectAll() })
+$sync.BtnBlockDetailCopy.Add_Click({ if ($sync.BlockDetailText) { [System.Windows.Clipboard]::SetText($sync.BlockDetailText); Set-SUStatus 'Detalle copiado al portapapeles.' } })
+$sync.DetectBlocksAction = {
+    Invoke-SUBackground -BusyText 'Detectando IPs ya bloqueadas, su país y el motivo (la primera vez descarga la base IP-país)...' -ScriptBlock {
+        [void](Get-SUIpCountryDb -Family 'v4')
+        if (@((Get-SUBlockList).Entries | Where-Object { $_ -and ([string]$_.Ip).Contains(':') }).Count) { [void](Get-SUIpCountryDb -Family 'v6') }
+        $n = Sync-SUExternalBlocks
+        [void](Update-SUBlockDetails)
+        $n
+    } -OnComplete {
+        param($r, $e)
+        $n = [int](@($r)[-1])
+        if (-not $e) { Set-SUStatus "Detección de bloqueos existentes: $n IP(s) nuevas incorporadas desde otras reglas del Firewall." }
+        Update-SUBlocksGrid; Update-SUDashboard
+    }
+}
+$sync.BtnDetectBlocks.Add_Click({ & $sync.DetectBlocksAction })
 $sync.BlockFilterBox.Add_TextChanged({ Update-SUBlocksGrid })
 $sync.BtnExportBlocks.Add_Click({
         $dlg = New-Object Microsoft.Win32.SaveFileDialog
@@ -187,8 +241,8 @@ $sync.BtnLookupIp.Add_Click({
         if (-not $ip) { $sync.LookupResult.Text = 'IP no válida.'; return }
         Invoke-SUBackground -BusyText 'Buscando...' -ArgumentList @($ip) -ScriptBlock { param($ip) Find-SUIpCountry -Ip $ip } -OnComplete {
             param($r, $e)
-            $cc = @($r)[0]
-            $sync.LookupResult.Text = if ($cc) { "$ip pertenece a $cc." } else { "$ip no aparece en los países descargados." }
+            $cc = @($r)[-1]
+            $sync.LookupResult.Text = if ($cc -and $cc -ne 'ZZ') { "$ip : $(Get-SUCountryLabel $cc)" } elseif ($cc) { "$ip no aparece en la base IP-país." } else { 'No se pudo descargar la base IP-país (¿sin Internet?).' }
         }
     })
 
@@ -338,6 +392,7 @@ $sync.Form.Add_ContentRendered({
         Update-SUIntegrityInfo
         Update-SUTweakStatus
         $sync.RefreshTimer.Start()
+        & $sync.DetectBlocksAction
     })
 $sync.Form.Add_Closing({ $sync.RefreshTimer.Stop() })
 

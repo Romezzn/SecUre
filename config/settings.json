@@ -7,7 +7,9 @@
   "Firewall": {
     "BlockOutbound": false,
     "ProtectPrivateRanges": true,
-    "MaxAddressesPerRule": 1000
+    "MaxAddressesPerRule": 1000,
+    "DetectExistingBlocks": true,
+    "ExistingRulesMinutes": 60
   },
   "BruteForce": {
     "Enabled": true,
@@ -15,6 +17,7 @@
     "WindowMinutes": 10,
     "BlockMinutes": 1440,
     "PermanentAfter": 3,
+    "EvidenceDays": 30,
     "Sources": [
       { "Name": "Windows / RDP / SMB (4625)", "Enabled": true, "LogName": "Security", "Id": [4625], "Field": "IpAddress", "UserField": "TargetUserName" },
       { "Name": "Kerberos en DC (4771)", "Enabled": true, "LogName": "Security", "Id": [4771], "Field": "IpAddress", "UserField": "TargetUserName" },
@@ -101,7 +104,10 @@
     "IncludeIPv6": false,
     "RefreshHours": 24,
     "SourceUrlV4": "https://www.ipdeny.com/ipblocks/data/aggregated/{0}-aggregated.zone",
-    "SourceUrlV6": "https://www.ipdeny.com/ipv6/ipaddresses/aggregated/{0}-aggregated.zone"
+    "SourceUrlV6": "https://www.ipdeny.com/ipv6/ipaddresses/aggregated/{0}-aggregated.zone",
+    "IpDbRefreshDays": 7,
+    "IpDbUrlV4": "https://cdn.jsdelivr.net/npm/@ip-location-db/geo-whois-asn-country/geo-whois-asn-country-ipv4-num.csv",
+    "IpDbUrlV6": "https://cdn.jsdelivr.net/npm/@ip-location-db/geo-whois-asn-country/geo-whois-asn-country-ipv6.csv"
   },
   "Feeds": {
     "Enabled": false,

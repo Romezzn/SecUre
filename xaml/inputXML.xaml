@@ -204,15 +204,37 @@
                             <Button Name="BtnRefreshAlerts" Content="Actualizar" DockPanel.Dock="Right" Margin="0"/>
                             <TextBlock Text="Últimas alertas" Style="{StaticResource H1}" Margin="0"/>
                         </DockPanel>
-                        <DataGrid Name="AlertsGrid">
-                            <DataGrid.Columns>
-                                <DataGridTextColumn Header="Fecha" Binding="{Binding Time}" Width="140"/>
-                                <DataGridTextColumn Header="Nivel" Binding="{Binding Severity}" Width="70"/>
-                                <DataGridTextColumn Header="Categoría" Binding="{Binding Category}" Width="130"/>
-                                <DataGridTextColumn Header="Título" Binding="{Binding Title}" Width="260"/>
-                                <DataGridTextColumn Header="Detalle" Binding="{Binding Message}" Width="*"/>
-                            </DataGrid.Columns>
-                        </DataGrid>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <DataGrid Name="AlertsGrid" SelectionMode="Single" ToolTip="Pulsa una alerta para ver el detalle">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Fecha" Binding="{Binding TimeText}" Width="125"/>
+                                    <DataGridTextColumn Header="Nivel" Binding="{Binding Severity}" Width="70"/>
+                                    <DataGridTextColumn Header="Categoría" Binding="{Binding Category}" Width="120"/>
+                                    <DataGridTextColumn Header="Título" Binding="{Binding Title}" Width="250"/>
+                                    <DataGridTextColumn Header="Resumen" Binding="{Binding SummaryText}" Width="*"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                            <Border Name="AlertDetailPanel" Grid.Column="1" Width="400" Margin="10,0,0,0" Background="{StaticResource Card}" BorderBrush="#323853" BorderThickness="1" CornerRadius="8" Padding="14" Visibility="Collapsed">
+                                <DockPanel>
+                                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                                        <Button Name="BtnAlertDetailClose" Content="X" DockPanel.Dock="Right" Padding="8,2" Margin="8,0,0,0" ToolTip="Cerrar"/>
+                                        <TextBlock Name="AlertDetailTitle" FontSize="15" FontWeight="SemiBold"/>
+                                    </DockPanel>
+                                    <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+                                        <Button Name="BtnAlertDetailBlock" Content="Bloquear IP"/>
+                                        <Button Name="BtnAlertDetailAllow" Content="Añadir IP a excepciones"/>
+                                        <Button Name="BtnAlertDetailCopy" Content="Copiar"/>
+                                    </WrapPanel>
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                        <StackPanel Name="AlertDetailBody"/>
+                                    </ScrollViewer>
+                                </DockPanel>
+                            </Border>
+                        </Grid>
                     </DockPanel>
                 </Grid>
             </TabItem>
@@ -222,7 +244,7 @@
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Top">
                         <TextBlock Text="IPs bloqueadas" Style="{StaticResource H1}"/>
-                        <TextBlock Style="{StaticResource Hint}" Text="Bloqueos automáticos (fuerza bruta, DDoS, escaneos) y manuales. Admite IP, CIDR (203.0.113.0/24) o rango (203.0.113.10-203.0.113.50)."/>
+                        <TextBlock Style="{StaticResource Hint}" Text="Bloqueos automáticos (fuerza bruta, DDoS, escaneos), manuales y los que ya existían en el Firewall (otras reglas o herramientas). Pulsa una fila para ver el detalle. Admite IP, CIDR (203.0.113.0/24) o rango (203.0.113.10-203.0.113.50)."/>
                         <WrapPanel>
                             <TextBox Name="BlockIpBox" Width="230" ToolTip="IP, CIDR o rango"/>
                             <TextBox Name="BlockReasonBox" Width="260" ToolTip="Motivo (opcional)"/>
@@ -242,19 +264,41 @@
                             <Button Name="BtnImportBlocks" Content="Importar lista..."/>
                             <Button Name="BtnExportBlocks" Content="Exportar..."/>
                             <Button Name="BtnRefreshBlocks" Content="Actualizar"/>
+                            <Button Name="BtnDetectBlocks" Content="Detectar bloqueos existentes" ToolTip="Busca IPs ya bloqueadas por otras reglas del Firewall y completa país y motivo"/>
                             <Button Name="BtnClearBlocks" Content="Desbloquear todo" Style="{StaticResource Danger}"/>
                         </WrapPanel>
                     </StackPanel>
-                    <DataGrid Name="BlocksGrid">
-                        <DataGrid.Columns>
-                            <DataGridTextColumn Header="IP / Red" Binding="{Binding Ip}" Width="170"/>
-                            <DataGridTextColumn Header="Origen" Binding="{Binding Source}" Width="130"/>
-                            <DataGridTextColumn Header="Bloqueada" Binding="{Binding Created}" Width="125"/>
-                            <DataGridTextColumn Header="Expira" Binding="{Binding Expires}" Width="125"/>
-                            <DataGridTextColumn Header="Veces" Binding="{Binding Offenses}" Width="55"/>
-                            <DataGridTextColumn Header="Motivo" Binding="{Binding Reason}" Width="*"/>
-                        </DataGrid.Columns>
-                    </DataGrid>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <DataGrid Name="BlocksGrid" ToolTip="Pulsa una fila para ver el detalle">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="IP / Red" Binding="{Binding Ip}" Width="150"/>
+                                <DataGridTextColumn Header="Origen" Binding="{Binding Origin}" Width="150"/>
+                                <DataGridTextColumn Header="Tipo" Binding="{Binding Source}" Width="120"/>
+                                <DataGridTextColumn Header="Bloqueada" Binding="{Binding Created}" Width="115"/>
+                                <DataGridTextColumn Header="Expira" Binding="{Binding Expires}" Width="115"/>
+                                <DataGridTextColumn Header="Veces" Binding="{Binding Offenses}" Width="50"/>
+                                <DataGridTextColumn Header="Motivo" Binding="{Binding Reason}" Width="*"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                        <Border Name="BlockDetailPanel" Grid.Column="1" Width="400" Margin="10,0,0,0" Background="{StaticResource Card}" BorderBrush="#323853" BorderThickness="1" CornerRadius="8" Padding="14" Visibility="Collapsed">
+                            <DockPanel>
+                                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                                    <Button Name="BtnBlockDetailClose" Content="X" DockPanel.Dock="Right" Padding="8,2" Margin="8,0,0,0" ToolTip="Cerrar"/>
+                                    <TextBlock Name="BlockDetailTitle" FontSize="15" FontWeight="SemiBold"/>
+                                </DockPanel>
+                                <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+                                    <Button Name="BtnBlockDetailCopy" Content="Copiar"/>
+                                </WrapPanel>
+                                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                    <StackPanel Name="BlockDetailBody"/>
+                                </ScrollViewer>
+                            </DockPanel>
+                        </Border>
+                    </Grid>
                 </DockPanel>
             </TabItem>
 

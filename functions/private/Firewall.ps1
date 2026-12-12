@@ -88,7 +88,7 @@ function Test-SURuleHealth {
             -Message ("Alguien desactivó {0} regla(s) de SecUre. Se han vuelto a activar: {1}" -f $disabled.Count, (($disabled | Select-Object -First 5 -ExpandProperty Name) -join ', '))
     }
 
-    $needBlock = @((Get-SUBlockList).Entries | Where-Object { $_ }).Count -gt 0
+    $needBlock = @((Get-SUBlockList).Entries | Where-Object { $_ -and -not (Test-SUExternalEntry $_) }).Count -gt 0
     if ($needBlock -and -not $names.ContainsKey('SecUre-Block-In-001')) {
         Send-SUAlert -Severity Critical -Category 'Manipulación' -Title 'Reglas de bloqueo eliminadas' -Message 'Las reglas SecUre-Block fueron eliminadas externamente. Restaurando.'
         Sync-SUBlockRules

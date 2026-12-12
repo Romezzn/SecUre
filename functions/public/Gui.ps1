@@ -250,7 +250,8 @@ function Update-SUDashboard {
         $sync.StatAlerts.Text = [string]@($alerts | Where-Object { [string]$_.Time -ge $since -and $_.Severity -ne 'Info' }).Count
         if ($sync.MainTabs.SelectedIndex -eq 0) {
             $sync.AlertsGrid.ItemsSource = @($alerts | Select-Object -First 200 | ForEach-Object {
-                    [pscustomobject]@{ Time = (ConvertTo-SUDateText $_.Time); Severity = $_.Severity; Category = $_.Category; Title = $_.Title; Message = ([string]$_.Message -replace "`r?`n", ' | ') } })
+                    $sum = if ($_.PSObject.Properties['Summary'] -and $_.Summary) { [string]$_.Summary } else { Get-SUShortText ([string]$_.Message) }
+                    [pscustomobject]@{ TimeText = (ConvertTo-SUDateText $_.Time); Severity = $_.Severity; Category = $_.Category; Title = $_.Title; SummaryText = $sum; Raw = $_ } })
         }
         $tips = @()
         if (-not $st.Installed) { $tips += 'El motor no está instalado: sin él no hay detección automática. Pulsa "Instalar / actualizar motor".' }
@@ -265,16 +266,44 @@ function Update-SUDashboard {
 function Update-SUBlocksGrid {
     $filter = $sync.BlockFilterBox.Text.Trim()
     $rows = @((Get-SUBlockList).Entries | Where-Object { $_ } | ForEach-Object {
+            $cc = if ($_.PSObject.Properties['Country'] -and $_.Country) { [string]$_.Country } else { Find-SUIpCountry -Ip $_.Ip -NoDownload }
+            $sum = if ($_.PSObject.Properties['Summary'] -and $_.Summary) { [string]$_.Summary } else { Get-SUShortText ([string]$_.Reason) }
             [pscustomobject]@{
                 Ip       = $_.Ip
+                Origin   = $(if ($cc) { Get-SUCountryLabel $cc } else { '(pendiente)' })
                 Source   = $_.Source
                 Created  = ConvertTo-SUDateText $_.Created
                 Expires  = if ($_.Expires) { ConvertTo-SUDateText $_.Expires } else { 'Permanente' }
                 Offenses = $_.Offenses
-                Reason   = $_.Reason
+                Reason   = $sum
+                Raw      = $_
             } })
-    if ($filter) { $rows = @($rows | Where-Object { $_.Ip -like "*$filter*" -or $_.Reason -like "*$filter*" -or $_.Source -like "*$filter*" }) }
+    if ($filter) { $rows = @($rows | Where-Object { $_.Ip -like "*$filter*" -or $_.Reason -like "*$filter*" -or $_.Source -like "*$filter*" -or $_.Origin -like "*$filter*" }) }
     $sync.BlocksGrid.ItemsSource = @($rows | Sort-Object Created -Descending)
+}
+
+function Show-SUDetail {
+    # Rellena un panel lateral con el desglose (quién, qué, dónde, cuándo, cómo, por qué...) de una alerta o bloqueo
+    param([Parameter(Mandatory)][string]$Prefix, $Item, [string]$Title)
+    $panel = $sync["$($Prefix)DetailPanel"]
+    $body = $sync["$($Prefix)DetailBody"]
+    if (-not $Item) { $panel.Visibility = 'Collapsed'; return }
+    $sync["$($Prefix)DetailTitle"].Text = $Title
+    $body.Children.Clear()
+    $copy = @($Title, '')
+    foreach ($r in (Get-SUDetailRows -Item $Item)) {
+        $h = New-Object System.Windows.Controls.TextBlock
+        $h.Text = $r.Label.ToUpper(); $h.FontSize = 11; $h.FontWeight = 'SemiBold'
+        $h.Foreground = '#93C5FD'; $h.Margin = '0,8,0,2'
+        $t = New-Object System.Windows.Controls.TextBox
+        $t.Text = $r.Text; $t.IsReadOnly = $true; $t.TextWrapping = 'Wrap'; $t.BorderThickness = 0
+        $t.Background = 'Transparent'; $t.Padding = 0; $t.Margin = 0
+        if ($r.Label -eq 'Datos técnicos') { $t.FontFamily = 'Consolas'; $t.FontSize = 11; $t.Foreground = '#9AA3BF' }
+        [void]$body.Children.Add($h); [void]$body.Children.Add($t)
+        $copy += "$($r.Label): $($r.Text)"
+    }
+    $sync["$($Prefix)DetailText"] = $copy -join "`r`n"
+    $panel.Visibility = 'Visible'
 }
 
 function Update-SUWhitelistGrid {

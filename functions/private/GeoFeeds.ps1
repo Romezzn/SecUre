@@ -108,17 +108,3 @@ function Update-SUFeedRules {
     Write-SULog $msg
     return $msg
 }
-
-function Find-SUIpCountry {
-    # Busca en la caché local de zonas a qué país (de los descargados) pertenece una IP
-    param([Parameter(Mandatory)][string]$Ip)
-    $r = ConvertTo-SUIpv4Range $Ip
-    if (-not $r) { return $null }
-    foreach ($f in @(Get-ChildItem (Get-SUPath 'Geo') -Filter '*.zone' -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '*.v6.zone' })) {
-        foreach ($line in [IO.File]::ReadLines($f.FullName)) {
-            $z = ConvertTo-SUIpv4Range $line.Trim()
-            if ($z -and $r[0] -ge $z[0] -and $r[0] -le $z[1]) { return $f.BaseName.ToUpper() }
-        }
-    }
-    return $null
-}
