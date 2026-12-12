@@ -22,6 +22,10 @@ function Invoke-SUTweak {
     param([Parameter(Mandatory)][string]$Key, [switch]$Undo)
     $tw = Get-SUTweaks | Where-Object { $_.Key -eq $Key }
     if (-not $tw) { throw "Ajuste desconocido: $Key" }
+    if ($Undo -and @($tw.Registry | Where-Object { $_ }).Count -eq 0 -and @($tw.UndoScript | Where-Object { $_ }).Count -eq 0) {
+        if ($tw.NoUndo) { throw [string]$tw.NoUndo }
+        throw 'este ajuste no tiene accion de deshacer.'
+    }
     foreach ($r in @($tw.Registry | Where-Object { $_ })) {
         $val = if ($Undo) { $r.OriginalValue } else { $r.Value }
         Set-SURegistryValue -Path $r.Path -Name $r.Name -Type $r.Type -Value $val
@@ -41,16 +45,16 @@ function Invoke-SUTweak {
     }
     $verb = if ($Undo) { 'Deshecho' } else { 'Aplicado' }
     Write-SULog "$verb ajuste de hardening: $($tw.Content)"
-    if (-not $Undo) {
-        $ok = Test-SUTweak -Tweak $tw
-        if ($ok -eq $false) {
-            $msg = 'se ejecuto sin errores pero sigue sin aplicarse.'
-            if ($tw.Diagnose) {
-                try { $msg += "`n    " + ((@(& ([scriptblock]::Create($tw.Diagnose))) | ForEach-Object { [string]$_ }) -join "`n    ") } catch {}
-            }
-            $msg += "`n    Normalmente es porque una directiva de grupo (GPO) del dominio controla este ajuste y lo sobrescribe: revisalo con 'gpresult /h informe.html'."
-            throw $msg
-        }
+    # Comprobar que el cambio ha surtido efecto
+    $ok = Test-SUTweak -Tweak $tw
+    $bad = if ($Undo) { $ok -eq $true } else { $ok -eq $false }
+    if ($bad) {
+        $msg = if ($Undo) { 'se ejecuto sin errores pero sigue aplicado.' } else { 'se ejecuto sin errores pero sigue sin aplicarse.' }
+        $diag = @()
+        if ($tw.Diagnose) { try { $diag = @(& ([scriptblock]::Create($tw.Diagnose)) | ForEach-Object { [string]$_ }) } catch {} }
+        if ($diag.Count) { $msg += "`n    " + ($diag -join "`n    ") }
+        if (-not $Undo -or -not $diag.Count) { $msg += "`n    Normalmente es porque una directiva de grupo (GPO) del dominio controla este ajuste y lo sobrescribe: revisalo con 'gpresult /h informe.html'." }
+        throw $msg
     }
 }
 

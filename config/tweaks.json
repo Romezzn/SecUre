@@ -26,7 +26,14 @@
       "auditpol /set /subcategory:'{0CCE9210-69AE-11D9-BED3-505054503030}' /success:enable /failure:enable | Out-Null",
       "auditpol /set /subcategory:'{0CCE9211-69AE-11D9-BED3-505054503030}' /success:enable /failure:enable | Out-Null"
     ],
-    "UndoScript": []
+    "UndoScript": [
+      "auditpol /set /subcategory:'{0CCE9235-69AE-11D9-BED3-505054503030}' /success:enable /failure:disable | Out-Null",
+      "auditpol /set /subcategory:'{0CCE9237-69AE-11D9-BED3-505054503030}' /success:enable /failure:disable | Out-Null",
+      "auditpol /set /subcategory:'{0CCE922F-69AE-11D9-BED3-505054503030}' /success:enable /failure:disable | Out-Null",
+      "auditpol /set /subcategory:'{0CCE9227-69AE-11D9-BED3-505054503030}' /success:disable /failure:disable | Out-Null",
+      "auditpol /set /subcategory:'{0CCE9210-69AE-11D9-BED3-505054503030}' /success:enable /failure:disable | Out-Null",
+      "auditpol /set /subcategory:'{0CCE9211-69AE-11D9-BED3-505054503030}' /success:disable /failure:disable | Out-Null"
+    ]
   },
   "SU_ProcessAudit": {
     "Content": "Auditar creación de procesos con línea de comandos",
@@ -55,6 +62,7 @@
     "Recommended": true,
     "InvokeScript": [ "Set-NetFirewallProfile -All -Enabled True" ],
     "UndoScript": [],
+    "NoUndo": "No se deshace por seguridad: con el Firewall apagado SecUre no puede bloquear nada y el servidor queda expuesto. Si de verdad lo necesitas, hazlo desde wf.msc.",
     "Diagnose": "$g = @{}; try { Get-NetFirewallProfile -PolicyStore RSOP -ErrorAction Stop | ForEach-Object { $g[[string]$_.Name] = $_ } } catch {}; Get-NetFirewallProfile -PolicyStore ActiveStore | ForEach-Object { $x = $g[[string]$_.Name]; $gp = if ($x) { ' | GPO: activo={0} log={1}' -f $x.Enabled, $x.LogBlocked } else { '' }; 'Perfil {0}: activo={1} log bloqueados={2}{3}' -f $_.Name, $_.Enabled, $_.LogBlocked, $gp }",
     "Check": "@(Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object { [string]$_.Enabled -ne 'True' }).Count -eq 0"
   },
@@ -105,6 +113,7 @@
     "Recommended": true,
     "InvokeScript": [ "Set-SmbServerConfiguration -EnableSMB1Protocol $false -Force" ],
     "UndoScript": [ "Set-SmbServerConfiguration -EnableSMB1Protocol $true -Force" ],
+    "Diagnose": "try { $f = Get-WindowsFeature FS-SMB1 -ErrorAction Stop; if (-not $f.Installed) { 'La característica SMBv1 (FS-SMB1) no está instalada en este servidor, así que SMBv1 no puede activarse. Es lo recomendado: SMBv1 es inseguro (WannaCry).' } else { 'FS-SMB1 instalada: puede requerir reiniciar.' } } catch { 'Comprueba si SMBv1 está instalado con: Get-WindowsOptionalFeature -Online -FeatureName SMB1Protocol' }",
     "Check": "-not (Get-SmbServerConfiguration).EnableSMB1Protocol"
   },
   "SU_SMBSigning": {
@@ -179,6 +188,7 @@
     "Recommended": true,
     "InvokeScript": [ "Get-LocalUser | Where-Object { $_.SID.Value -like '*-501' } | Disable-LocalUser" ],
     "UndoScript": [],
+    "NoUndo": "No se deshace por seguridad: la cuenta Invitado permite entrar sin contraseña. Windows la trae desactivada de fabrica. Si la necesitas, actívala desde lusrmgr.msc.",
     "Check": "@(Get-LocalUser | Where-Object { $_.SID.Value -like '*-501' -and $_.Enabled }).Count -eq 0"
   },
   "SU_Lockout": {
