@@ -56,23 +56,50 @@ function Test-SUIsObject {
     return ($null -ne $Value -and $Value.GetType().FullName -eq 'System.Management.Automation.PSCustomObject')
 }
 
-function Start-SURunspaceJob {
-    # Ejecuta un scriptblock en un runspace aparte con todas las funciones *-SU* y $sync. Devuelve @{ PS; RS; Handle }.
-    param([Parameter(Mandatory)][scriptblock]$ScriptBlock, [object[]]$ArgumentList = @())
+function New-SUSessionState {
+    # Estado inicial de un hilo de fondo: todas las funciones *-SU* y $sync
     $iss = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
     foreach ($f in (Get-ChildItem function: | Where-Object { $_.Name -like '*-SU*' })) {
         $iss.Commands.Add((New-Object System.Management.Automation.Runspaces.SessionStateFunctionEntry($f.Name, $f.Definition)))
     }
     $iss.Variables.Add((New-Object System.Management.Automation.Runspaces.SessionStateVariableEntry('sync', $sync, $null)))
-    $rs = [runspacefactory]::CreateRunspace($iss)
-    $rs.ApartmentState = 'STA'
-    $rs.ThreadOptions = 'ReuseThread'
-    $rs.Open()
+    return $iss
+}
+
+function Initialize-SURunspacePool {
+    # Ventana: hilos de fondo reutilizables. Crear un runspace nuevo en cada refresco cuesta ~0,5 s en el hilo de la UI.
+    if ($sync.Pool) { return }
+    $pool = [runspacefactory]::CreateRunspacePool(1, 4, (New-SUSessionState), $Host)
+    $pool.ApartmentState = 'STA'
+    $pool.Open()
+    $sync.Pool = $pool
+}
+
+function Start-SURunspaceJob {
+    # Ejecuta un scriptblock en segundo plano con todas las funciones *-SU* y $sync. Devuelve @{ PS; RS; Handle }.
+    # Usa el pool de la ventana si existe; si no (motor), un runspace propio.
+    param([Parameter(Mandatory)][scriptblock]$ScriptBlock, [object[]]$ArgumentList = @())
     $ps = [powershell]::Create()
-    $ps.Runspace = $rs
+    $rs = $null
+    if ($sync.Pool -and [string]$sync.Pool.RunspacePoolStateInfo.State -eq 'Opened') {
+        $ps.RunspacePool = $sync.Pool
+    } else {
+        $rs = [runspacefactory]::CreateRunspace((New-SUSessionState))
+        $rs.ApartmentState = 'STA'
+        $rs.ThreadOptions = 'ReuseThread'
+        $rs.Open()
+        $ps.Runspace = $rs
+    }
     [void]$ps.AddScript($ScriptBlock.ToString())
     foreach ($a in $ArgumentList) { [void]$ps.AddArgument($a) }
     return @{ PS = $ps; RS = $rs; Handle = $ps.BeginInvoke() }
+}
+
+function Stop-SURunspaceJob {
+    param($Job)
+    if (-not $Job) { return }
+    try { $Job.PS.Dispose() } catch {}
+    if ($Job.RS) { try { $Job.RS.Close(); $Job.RS.Dispose() } catch {} }
 }
 
 function Invoke-SULocked {

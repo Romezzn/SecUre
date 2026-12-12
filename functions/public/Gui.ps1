@@ -51,7 +51,7 @@ function Invoke-SUBackground {
             $result = $null; $err = $null
             try { $result = $job.PS.EndInvoke($job.Handle) } catch { $err = $_.Exception.InnerException.Message; if (-not $err) { $err = $_.Exception.Message } }
             if (-not $err -and $job.PS.Streams.Error.Count -gt 0) { $err = ($job.PS.Streams.Error | Select-Object -First 3 | ForEach-Object { $_.ToString() }) -join "`n" }
-            $job.PS.Dispose(); $job.RS.Close(); $job.RS.Dispose()
+            Stop-SURunspaceJob $job
             Set-SUBusy $false
             if ($err) { Set-SUStatus "Error: $err" } else { Set-SUStatus 'Listo.' }
             if ($job.OnComplete) {
@@ -218,48 +218,106 @@ function Update-SUGeoSelectedText {
 
 # ------------------------------- Refresco de datos ----------------------------------------
 
-function Update-SUDashboard {
-    try {
-        $st = Get-SUEngineStatus
-        $sync.EngineBadgeText.Text = "Motor: $($st.Text)"
-        $sync.EngineBadge.Background = if ($st.Alive) { '#15803D' } elseif ($st.Hung) { '#B91C1C' } elseif ($st.Installed) { '#B45309' } else { '#7F1D1D' }
-        $state = Get-SUState
-        $hb = if ($st.Heartbeat -ne [datetime]::MinValue) { $st.Heartbeat.ToString('yyyy-MM-dd HH:mm:ss') } else { 'nunca' }
-        $lc = $state.LastCycle
-        $lcText = if ($lc) { ($lc.PSObject.Properties | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join '  ' } else { '-' }
-        $now = if ($st.Step) { "   |   Paso actual: $($st.Step)" } else { '' }
-        $sync.EngineDetail.Text = "Motor: $($st.Text)   |   Último latido: $hb$now   |   Duración del ciclo: $($state.LastCycleMs) ms`nÚltimo ciclo: $lcText"
-        if ($st.Hung) { $sync.EngineDetail.Text += "`nEl motor no responde: pulsa 'Iniciar / reiniciar' y revisa el Registro (verás qué paso tardó demasiado)." }
-        $cfg = Get-SUConfig
-        $sync.StatBlocked.Text = [string]@((Get-SUBlockList).Entries | Where-Object { $_ }).Count
-        $sync.StatCountries.Text = if ($cfg.Geo.Enabled) { [string]@($cfg.Geo.Countries | Where-Object { $_ }).Count } else { '0' }
-        $sync.StatWhitelist.Text = [string]@((Get-SUWhitelist).Entries | Where-Object { $_ }).Count
-        $sync.StatRules.Text = [string]@(Get-SUFirewallRules).Count
-        $since = (Get-Date).AddHours(-24).ToString('s')
-        $alerts = @(Get-SUAlerts -Last 400)
-        $sync.StatAlerts.Text = [string]@($alerts | Where-Object { [string]$_.Time -ge $since -and $_.Severity -ne 'Info' }).Count
-        if ($sync.MainTabs.SelectedIndex -eq 0) {
-            # Las alertas de procesos excluidos (también las anteriores a la exclusión) no se muestran
-            $ex = Get-SUProcessExclusions
-            if (@($ex.Entries | Where-Object { $_ }).Count) {
-                $alerts = @($alerts | Where-Object { $pp = @(Get-SUAlertProcesses -Alert $_); $pp.Count -eq 0 -or -not (Find-SUExcludedProcess -Processes $pp -Exclusions $ex) })
-            }
-            $sync.AlertsGrid.ItemsSource = @($alerts | Select-Object -First 200 | ForEach-Object {
-                    $sum = if ($_.PSObject.Properties['Summary'] -and $_.Summary) { [string]$_.Summary } else { Get-SUShortText ([string]$_.Message) }
-                    [pscustomobject]@{ TimeText = (ConvertTo-SUDateText $_.Time); Severity = $_.Severity; Category = $_.Category; Title = $_.Title; SummaryText = $sum; Raw = $_ } })
+function Invoke-SURefresh {
+    <#
+      Refresco sin congelar la ventana: Data se ejecuta en un hilo de fondo y Apply($resultado) pinta en la UI.
+      Si ya hay un refresco con el mismo nombre en marcha, se repite una sola vez al terminar (nunca se acumulan).
+    #>
+    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][scriptblock]$Data, [Parameter(Mandatory)][scriptblock]$Apply)
+    if (-not $sync.Refreshing) { $sync.Refreshing = @{}; $sync.RefreshPending = @{} }
+    if ($sync.Refreshing[$Name]) { $sync.RefreshPending[$Name] = @{ Data = $Data; Apply = $Apply }; return }
+    $sync.Refreshing[$Name] = $true
+    $job = Start-SURunspaceJob -ScriptBlock $Data
+    $timer = New-Object System.Windows.Threading.DispatcherTimer
+    $timer.Interval = [TimeSpan]::FromMilliseconds(100)
+    $timer.Tag = @{ Job = $job; Apply = $Apply; Name = $Name }
+    $timer.Add_Tick({
+            param($s, $e)
+            $t = $s.Tag
+            if (-not $t.Job.Handle.IsCompleted) { return }
+            $s.Stop()
+            $result = $null
+            try { $result = $t.Job.PS.EndInvoke($t.Job.Handle) } catch { Set-SUStatus "Error al actualizar ($($t.Name)): $($_.Exception.InnerException.Message)" }
+            Stop-SURunspaceJob $t.Job
+            try { if ($null -ne $result) { & $t.Apply (@($result)[-1]) } } catch { Set-SUStatus "Error al mostrar ($($t.Name)): $($_.Exception.Message)" }
+            $sync.Refreshing[$t.Name] = $false
+            $next = $sync.RefreshPending[$t.Name]
+            if ($next) { $sync.RefreshPending[$t.Name] = $null; Invoke-SURefresh -Name $t.Name -Data $next.Data -Apply $next.Apply }
+        })
+    $timer.Start()
+}
+
+function Get-SUDashboardData {
+    # Todo lo que necesita el Panel, calculado fuera del hilo de la ventana
+    param([switch]$WithAlerts)
+    $st = Get-SUEngineStatus
+    $state = Get-SUState
+    $cfg = Get-SUConfig
+    $wlCount = @((Get-SUWhitelist).Entries | Where-Object { $_ }).Count
+    $alerts = @(Get-SUAlerts -Last 400)
+    $since = (Get-Date).AddHours(-24).ToString('s')
+    $rows = $null
+    if ($WithAlerts) {
+        # Las alertas de procesos excluidos (también las anteriores a la exclusión) no se muestran
+        $ex = Get-SUProcessExclusions
+        $list = $alerts
+        if (@($ex.Entries | Where-Object { $_ }).Count) {
+            $list = @($list | Where-Object { $pp = @(Get-SUAlertProcesses -Alert $_); $pp.Count -eq 0 -or -not (Find-SUExcludedProcess -Processes $pp -Exclusions $ex) })
         }
-        $tips = @()
-        if (-not $st.Installed) { $tips += 'El motor no está instalado: sin él no hay detección automática. Pulsa "Instalar / actualizar motor".' }
-        if (-not (Test-SUFirewallLoggingEnabled)) { $tips += 'El log de paquetes descartados del Firewall está apagado (necesario para escaneos de puertos): actívalo en Hardening.' }
-        if (@((Get-SUWhitelist).Entries | Where-Object { $_ }).Count -eq 0) { $tips += 'No tienes excepciones: añade tu IP de administración en Excepciones antes de activar el geobloqueo.' }
-        $sync.PrereqText.Text = ($tips -join "`n")
-    } catch {
-        Set-SUStatus "Error actualizando el panel: $($_.Exception.Message)"
+        $rows = @($list | Select-Object -First 200 | ForEach-Object {
+                $sum = if ($_.PSObject.Properties['Summary'] -and $_.Summary) { [string]$_.Summary } else { Get-SUShortText ([string]$_.Message) }
+                [pscustomobject]@{ TimeText = (ConvertTo-SUDateText $_.Time); Severity = $_.Severity; Category = $_.Category; Title = $_.Title; SummaryText = $sum; Raw = $_ } })
+    }
+    $hb = if ($st.Heartbeat -ne [datetime]::MinValue) { $st.Heartbeat.ToString('yyyy-MM-dd HH:mm:ss') } else { 'nunca' }
+    $lc = $state.LastCycle
+    $lcText = if ($lc) { ($lc.PSObject.Properties | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join '  ' } else { '-' }
+    $now = if ($st.Step) { "   |   Paso actual: $($st.Step)" } else { '' }
+    $detail = "Motor: $($st.Text)   |   Último latido: $hb$now   |   Duración del ciclo: $($state.LastCycleMs) ms`nÚltimo ciclo: $lcText"
+    if ($st.Hung) { $detail += "`nEl motor no responde: pulsa 'Iniciar / reiniciar' y revisa el Registro (verás qué paso tardó demasiado)." }
+    $tips = @()
+    if (-not $st.Installed) { $tips += 'El motor no está instalado: sin él no hay detección automática. Pulsa "Instalar / actualizar motor".' }
+    if (-not (Test-SUFirewallLoggingEnabled)) { $tips += 'El log de paquetes descartados del Firewall está apagado (necesario para escaneos de puertos): actívalo en Hardening.' }
+    if ($wlCount -eq 0) { $tips += 'No tienes excepciones: añade tu IP de administración en Excepciones antes de activar el geobloqueo.' }
+    return [pscustomobject]@{
+        Status    = $st
+        Detail    = $detail
+        Blocked   = @((Get-SUBlockList).Entries | Where-Object { $_ }).Count
+        Countries = $(if ($cfg.Geo.Enabled) { @($cfg.Geo.Countries | Where-Object { $_ }).Count } else { 0 })
+        Whitelist = $wlCount
+        Rules     = Get-SUFirewallRuleCount
+        Alerts24  = @($alerts | Where-Object { [string]$_.Time -ge $since -and $_.Severity -ne 'Info' }).Count
+        Rows      = $rows
+        Tips      = ($tips -join "`n")
     }
 }
 
-function Update-SUBlocksGrid {
-    $filter = $sync.BlockFilterBox.Text.Trim()
+function Update-SUDashboard {
+    # Las tarjetas y la insignia del motor siempre; la tabla de alertas solo si el Panel está a la vista
+    $withAlerts = ($sync.MainTabs.SelectedIndex -eq 0)
+    $data = if ($withAlerts) { { Get-SUDashboardData -WithAlerts } } else { { Get-SUDashboardData } }
+    Invoke-SURefresh -Name 'Dashboard' -Data $data -Apply {
+        param($d)
+        $st = $d.Status
+        $sync.EngineBadgeText.Text = "Motor: $($st.Text)"
+        $sync.EngineBadge.Background = if ($st.Alive) { '#15803D' } elseif ($st.Hung) { '#B91C1C' } elseif ($st.Installed) { '#B45309' } else { '#7F1D1D' }
+        $sync.EngineDetail.Text = $d.Detail
+        $sync.StatBlocked.Text = [string]$d.Blocked
+        $sync.StatCountries.Text = [string]$d.Countries
+        $sync.StatWhitelist.Text = [string]$d.Whitelist
+        $sync.StatRules.Text = [string]$d.Rules
+        $sync.StatAlerts.Text = [string]$d.Alerts24
+        $sync.PrereqText.Text = $d.Tips
+        if ($null -ne $d.Rows -and -not $sync.AlertsGrid.ContextMenu.IsOpen) {
+            $selKey = if ($sync.AlertsGrid.SelectedItem) { "$($sync.AlertsGrid.SelectedItem.TimeText)|$($sync.AlertsGrid.SelectedItem.Title)" } else { $null }
+            $sync.AlertsGrid.ItemsSource = @($d.Rows)
+            if ($selKey) { $sync.AlertsGrid.SelectedItem = @($d.Rows | Where-Object { "$($_.TimeText)|$($_.Title)" -eq $selKey } | Select-Object -First 1)[0] }
+        }
+    }
+}
+
+function Get-SUBlockRows {
+    # Filas de la tabla de bloqueos (con el país ya resuelto), calculadas fuera del hilo de la ventana
+    [void](Get-SUIpCountryDb -Family 'v4' -NoDownload)
     $rows = @((Get-SUBlockList).Entries | Where-Object { $_ } | ForEach-Object {
             $cc = if ($_.PSObject.Properties['Country'] -and $_.Country) { [string]$_.Country } else { Find-SUIpCountry -Ip $_.Ip -NoDownload }
             $sum = if ($_.PSObject.Properties['Summary'] -and $_.Summary) { [string]$_.Summary } else { Get-SUShortText ([string]$_.Reason) }
@@ -273,8 +331,24 @@ function Update-SUBlocksGrid {
                 Reason   = $sum
                 Raw      = $_
             } })
+    return , @($rows | Sort-Object Created -Descending)
+}
+
+function Show-SUBlockRows {
+    # Aplica el filtro sobre las filas ya cargadas (instantáneo, sin releer nada)
+    $rows = @($sync.BlockRows)
+    $filter = $sync.BlockFilterBox.Text.Trim()
     if ($filter) { $rows = @($rows | Where-Object { $_.Ip -like "*$filter*" -or $_.Reason -like "*$filter*" -or $_.Source -like "*$filter*" -or $_.Origin -like "*$filter*" }) }
-    $sync.BlocksGrid.ItemsSource = @($rows | Sort-Object Created -Descending)
+    $sync.BlocksGrid.ItemsSource = $rows
+    $sync.BlockCountText.Text = if ($filter) { "$($rows.Count) de $(@($sync.BlockRows).Count)" } else { "$($rows.Count) bloqueos" }
+}
+
+function Update-SUBlocksGrid {
+    Invoke-SURefresh -Name 'Blocks' -Data { Get-SUBlockRows } -Apply {
+        param($rows)
+        $sync.BlockRows = @($rows)
+        Show-SUBlockRows
+    }
 }
 
 function Show-SUDetail {
@@ -369,10 +443,11 @@ function Update-SUAlertsMenu {
 }
 
 function Update-SULogView {
-    $lines = Read-SUFileTail -Path (Get-SUPath 'Log') -MaxBytes 512KB
-    if ($lines.Count -gt 600) { $lines = $lines[($lines.Count - 600)..($lines.Count - 1)] }
-    $sync.LogText.Text = ($lines -join "`r`n")
-    $sync.LogText.ScrollToEnd()
+    Invoke-SURefresh -Name 'Log' -Data {
+        $lines = @(Read-SUFileTail -Path (Get-SUPath 'Log') -MaxBytes 512KB)
+        if ($lines.Count -gt 600) { $lines = $lines[($lines.Count - 600)..($lines.Count - 1)] }
+        ($lines -join "`r`n")
+    } -Apply { param($text) $sync.LogText.Text = [string]$text; $sync.LogText.ScrollToEnd() }
 }
 
 function Update-SUTweakStatus {
@@ -392,10 +467,20 @@ function Update-SUTweakStatus {
 }
 
 function Update-SUIntegrityInfo {
-    $b = Read-SUJson -Path (Get-SUPath 'Baseline')
-    $last = Get-SUStateDate 'LastIntegrity'
-    $lastText = if ($last -ne [datetime]::MinValue) { $last.ToString('yyyy-MM-dd HH:mm') } else { 'nunca' }
-    $sync.IntegrityInfo.Text = if ($b) { "Línea base del $(ConvertTo-SUDateText $b.Created). Última comprobación del motor: $lastText." } else { 'Aún no hay línea base: pulsa "Aceptar estado actual como línea base".' }
+    Invoke-SURefresh -Name 'Integrity' -Data {
+        # Solo la fecha de la línea base: el archivo puede ser grande, se lee el principio
+        $created = $null
+        $path = Get-SUPath 'Baseline'
+        if (Test-Path $path) {
+            $fs = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
+            try { $buf = New-Object byte[] 4096; $n = $fs.Read($buf, 0, 4096); $head = [Text.Encoding]::UTF8.GetString($buf, 0, $n) } finally { $fs.Dispose() }
+            if ($head -match '"Created"\s*:\s*"([^"]+)"') { $created = $Matches[1] } else { $b = Read-SUJson -Path $path; if ($b) { $created = [string]$b.Created } }
+            if (-not $created) { $created = (Get-Item $path).LastWriteTime.ToString('s') }
+        }
+        $last = Get-SUStateDate 'LastIntegrity'
+        $lastText = if ($last -ne [datetime]::MinValue) { $last.ToString('yyyy-MM-dd HH:mm') } else { 'nunca' }
+        if ($created) { "Línea base del $(ConvertTo-SUDateText $created). Última comprobación del motor: $lastText." } else { 'Aún no hay línea base: pulsa "Aceptar estado actual como línea base".' }
+    } -Apply { param($t) $sync.IntegrityInfo.Text = [string]$t }
 }
 
 function Invoke-SURebuildListRules {

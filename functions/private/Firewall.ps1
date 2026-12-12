@@ -52,6 +52,15 @@ function Remove-SUFirewallRuleSet {
     }
 }
 
+function Get-SUFirewallRuleCount {
+    # Número de reglas de SecUre con la API COM (rápido incluso con miles de reglas de otras herramientas)
+    try {
+        $n = 0
+        foreach ($r in (New-Object -ComObject HNetCfg.FwPolicy2).Rules) { if ($r.Grouping -eq 'SecUre') { $n++ } }
+        return $n
+    } catch { return @(Get-SUFirewallRules).Count }
+}
+
 function Get-SUFirewallRules {
     return @(Get-NetFirewallRule -Group 'SecUre' -ErrorAction SilentlyContinue)
 }

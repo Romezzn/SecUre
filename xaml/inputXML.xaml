@@ -267,6 +267,7 @@
                             <Button Name="BtnImportBlocks" Content="Importar lista..."/>
                             <Button Name="BtnExportBlocks" Content="Exportar..."/>
                             <Button Name="BtnRefreshBlocks" Content="Actualizar"/>
+                            <TextBlock Name="BlockCountText" Style="{StaticResource Label}"/>
                             <Button Name="BtnDetectBlocks" Content="Detectar bloqueos existentes" ToolTip="Busca IPs ya bloqueadas por otras reglas del Firewall y completa país y motivo"/>
                             <Button Name="BtnClearBlocks" Content="Desbloquear todo" Style="{StaticResource Danger}"/>
                         </WrapPanel>

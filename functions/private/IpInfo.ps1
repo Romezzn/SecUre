@@ -60,6 +60,9 @@ function ConvertTo-SUIpDbBinary {
 function Get-SUIpCountryDb {
     # Carga (y si hace falta descarga/actualiza) la base IP -> país. Queda en memoria en $sync.
     param([ValidateSet('v4', 'v6')][string]$Family = 'v4', [switch]$NoDownload)
+    # Camino rápido: ya cargada y comprobada hace menos de 2 min (evita miles de accesos a disco en una tabla grande)
+    $key = "IpDb$Family"
+    if ($sync -and $sync[$key] -and $sync[$key].Checked -and ((Get-Date) - $sync[$key].Checked).TotalSeconds -lt 120) { return $sync[$key] }
     $cfg = Get-SUConfig
     $bin = Join-Path (Get-SUPath 'Geo') "ipcountry-$Family.bin"
     $exists = Test-Path $bin
@@ -83,13 +86,13 @@ function Get-SUIpCountryDb {
     }
     if (-not $exists) { return $null }
     $stamp = (Get-Item $bin).LastWriteTimeUtc.Ticks
-    $key = "IpDb$Family"
-    if ($sync -and $sync[$key] -and $sync[$key].Stamp -eq $stamp) { return $sync[$key] }
+    if ($sync -and $sync[$key] -and $sync[$key].Stamp -eq $stamp) { $sync[$key].Checked = Get-Date; return $sync[$key] }
     $bytes = [IO.File]::ReadAllBytes($bin)
     $n = [BitConverter]::ToInt32($bytes, 0)
     if ($n -le 0 -or $bytes.Length -ne (4 + 18 * $n)) { Remove-Item -LiteralPath $bin -ErrorAction SilentlyContinue; return $null }
     $db = [pscustomobject]@{
         Stamp  = $stamp
+        Checked = Get-Date
         Starts = New-Object long[] $n
         Ends   = New-Object long[] $n
         Codes  = New-Object byte[] (2 * $n)
@@ -110,6 +113,12 @@ function Get-SUFirstAddress {
 
 function Test-SUPrivateIp {
     param([string]$Ip)
+    $a = $null
+    if ([Net.IPAddress]::TryParse($Ip, [ref]$a) -and $a.AddressFamily -eq 'InterNetwork') {
+        # IPv4: comparación directa de bytes (se llama miles de veces al pintar la tabla)
+        $b = $a.GetAddressBytes()
+        return ($b[0] -eq 10 -or $b[0] -eq 127 -or ($b[0] -eq 172 -and $b[1] -ge 16 -and $b[1] -le 31) -or ($b[0] -eq 192 -and $b[1] -eq 168) -or ($b[0] -eq 169 -and $b[1] -eq 254) -or ($b[0] -eq 100 -and $b[1] -ge 64 -and $b[1] -le 127))
+    }
     foreach ($n in '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.0/8', '169.254.0.0/16', '100.64.0.0/10', 'fc00::/7', 'fe80::/10', '::1/128') {
         if (Test-SUIpInNetwork -Ip $Ip -Network $n) { return $true }
     }

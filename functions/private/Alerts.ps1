@@ -88,8 +88,14 @@ function Get-SUAlerts {
     param([int]$Last = 300)
     $lines = Read-SUFileTail -Path (Get-SUPath 'Events') -MaxBytes 2MB
     if ($lines.Count -gt $Last) { $lines = $lines[($lines.Count - $Last)..($lines.Count - 1)] }
-    $list = foreach ($l in $lines) { try { $l | ConvertFrom-Json } catch {} }
-    $arr = @($list)
+    # Todas las líneas de una vez como un único JSON (mucho más rápido); si alguna está dañada, línea a línea
+    $good = @($lines | Where-Object { $_ -and $_.StartsWith('{') -and $_.EndsWith('}') })
+    $arr = @()
+    if ($good.Count) {
+        try { $arr = @(('[' + ($good -join ',') + ']') | ConvertFrom-Json) | ForEach-Object { $_ } }
+        catch { $arr = @(foreach ($l in $good) { try { $l | ConvertFrom-Json } catch {} }) }
+    }
+    $arr = @($arr)
     [array]::Reverse($arr)
     return $arr
 }

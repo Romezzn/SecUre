@@ -50,6 +50,7 @@ $xaml.SelectNodes('//*[@Name]') | ForEach-Object { $sync[$_.Name] = $sync.Form.F
 $sync.BusyCount = 0
 
 Initialize-SUPanels
+Initialize-SURunspacePool
 Sync-SUConfigToUi
 $sync.VersionText.Text = "SecUre $($sync.Version)  |  Datos en $(Get-SUPath 'Root')"
 
@@ -194,7 +195,7 @@ $sync.DetectBlocksAction = {
     }
 }
 $sync.BtnDetectBlocks.Add_Click({ & $sync.DetectBlocksAction })
-$sync.BlockFilterBox.Add_TextChanged({ Update-SUBlocksGrid })
+$sync.BlockFilterBox.Add_TextChanged({ if ($null -ne $sync.BlockRows) { Show-SUBlockRows } })
 $sync.BtnExportBlocks.Add_Click({
         $dlg = New-Object Microsoft.Win32.SaveFileDialog
         $dlg.Filter = 'Texto (*.txt)|*.txt|CSV (*.csv)|*.csv'; $dlg.FileName = "secure-bloqueos-$(Get-Date -Format yyyyMMdd)"
@@ -425,6 +426,6 @@ $sync.Form.Add_ContentRendered({
         $sync.RefreshTimer.Start()
         & $sync.DetectBlocksAction
     })
-$sync.Form.Add_Closing({ $sync.RefreshTimer.Stop() })
+$sync.Form.Add_Closing({ $sync.RefreshTimer.Stop(); if ($sync.Pool) { try { $sync.Pool.Close(); $sync.Pool.Dispose() } catch {} } })
 
 [void]$sync.Form.ShowDialog()

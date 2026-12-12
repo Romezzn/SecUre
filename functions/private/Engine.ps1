@@ -52,8 +52,24 @@ function Stop-SUEngineTask {
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 }
 
+function Get-SUEngineTaskInfo {
+    # Estado de la tarea con la API COM del Programador (milisegundos; Get-ScheduledTask tarda casi 1 s)
+    try {
+        $svc = New-Object -ComObject Schedule.Service
+        $svc.Connect()
+        $t = $svc.GetFolder('\').GetTask('SecUre Engine')
+        $name = switch ([int]$t.State) { 1 { 'Disabled' } 2 { 'Queued' } 3 { 'Ready' } 4 { 'Running' } default { 'Unknown' } }
+        return [pscustomobject]@{ State = $name }
+    } catch {
+        if ($_.Exception.HResult -eq -2147024894) { return $null }   # 0x80070002: la tarea no existe
+        $task = Get-ScheduledTask -TaskName 'SecUre Engine' -ErrorAction SilentlyContinue
+        if ($task) { return [pscustomobject]@{ State = [string]$task.State } }
+        return $null
+    }
+}
+
 function Get-SUEngineStatus {
-    $task = Get-ScheduledTask -TaskName 'SecUre Engine' -ErrorAction SilentlyContinue
+    $task = Get-SUEngineTaskInfo
     $state = Get-SUState
     $hb = Get-SUStateDate 'Heartbeat'
     $interval = [int](Get-SUConfig).Engine.IntervalSeconds
@@ -142,7 +158,7 @@ function Update-SUSlowJob {
         } else {
             try { [void]$job.PS.EndInvoke($job.Handle) } catch { Write-SULog "Error en segundo plano ($($job.Name)): $($_.Exception.Message)" -Level Error }
         }
-        try { $job.PS.Dispose(); $job.RS.Close(); $job.RS.Dispose() } catch {}
+        Stop-SURunspaceJob $job
         $sync.SlowJob = $null
         Update-SUState @{ BackgroundTask = '' }
     }
