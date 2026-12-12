@@ -344,9 +344,7 @@ $tweakRunner = {
     if (-not (Confirm-SU "¿$verb $($keys.Count) ajuste(s) de hardening?")) { return }
     Invoke-SUBackground -BusyText 'Aplicando ajustes...' -ArgumentList @($keys, $undo) -ScriptBlock {
         param($keys, $undo)
-        $errs = @()
-        foreach ($k in $keys) { try { Invoke-SUTweak -Key $k -Undo:$undo } catch { $errs += "$k : $($_.Exception.Message)" } }
-        , $errs
+        Invoke-SUTweaks -Keys $keys -Undo:$undo
     } -OnComplete {
         param($r, $e)
         $errs = @($r | Where-Object { $_ })

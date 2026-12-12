@@ -15,8 +15,10 @@ function Get-SULocalAdminMembers {
 }
 
 function Get-SUSystemSnapshot {
+    param([string[]]$Categories)
     $cfg = Get-SUConfig
     $cats = @($cfg.Integrity.Categories)
+    if ($Categories) { $cats = @($cats | Where-Object { $Categories -contains $_ }) }
     $s = [ordered]@{}
     if ($cats -contains 'FirewallProfiles') {
         $s.FirewallProfiles = @(Get-NetFirewallProfile -ErrorAction SilentlyContinue | ForEach-Object {
@@ -109,6 +111,65 @@ function New-SUBaseline {
     return $obj.Created
 }
 
+function Update-SUBaselineDelta {
+    # Lleva a la linea base solo lo que cambio entre dos instantaneas (cambios hechos por SecUre).
+    # Lo que ya era distinto antes sigue marcado como diferencia.
+    param([Parameter(Mandatory)]$Before, [Parameter(Mandatory)]$After, [string]$Reason = 'cambio hecho por SecUre')
+    $path = Get-SUPath 'Baseline'
+    $base = Read-SUJson -Path $path
+    if (-not $base -or -not $base.Categories) { return 0 }
+    $n = 0
+    foreach ($cat in @($After.Keys)) {
+        $prop = $base.Categories.PSObject.Properties[$cat]
+        if (-not $prop -or -not $Before.Contains($cat)) { continue }
+        $b = @($Before[$cat] | Where-Object { $_ }); $a = @($After[$cat] | Where-Object { $_ })
+        $bSet = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList (, [string[]]$b)
+        $aSet = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList (, [string[]]$a)
+        $gone = @($b | Where-Object { -not $aSet.Contains($_) })
+        $new = @($a | Where-Object { -not $bSet.Contains($_) })
+        if (($gone.Count + $new.Count) -eq 0) { continue }
+        $newKeys = @{}; foreach ($x in $new) { $newKeys[(Get-SUItemKey $x)] = $true }
+        $goneSet = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList (, [string[]]$gone)
+        $list = New-Object System.Collections.Generic.List[string]
+        foreach ($x in @($prop.Value | Where-Object { $_ })) {
+            if ($goneSet.Contains([string]$x) -or $newKeys.ContainsKey((Get-SUItemKey $x))) { continue }
+            $list.Add([string]$x)
+        }
+        foreach ($x in $new) { $list.Add([string]$x) }
+        $prop.Value = @($list | Sort-Object -Unique)
+        $n += $gone.Count + $new.Count
+    }
+    if ($n -gt 0) {
+        Write-SUJson -Path $path -Object $base
+        Update-SUState @{ IntegrityDiffHash = '' }
+        Write-SULog "Linea base actualizada con $n elemento(s): $Reason."
+    }
+    return $n
+}
+
+function Get-SUAuditLevel {
+    # Bits: 1 = aciertos, 2 = errores; $null si el texto no se reconoce (otro idioma)
+    param([string]$Text)
+    $t = $Text.ToLowerInvariant()
+    if ($t -match 'sin auditor|no auditing') { return 0 }
+    $v = 0
+    if ($t -match 'acierto|success') { $v = $v -bor 1 }
+    if ($t -match 'error|failure') { $v = $v -bor 2 }
+    if ($v -eq 0) { return $null }
+    return $v
+}
+
+function Test-SUAuditIncrease {
+    # $true si un cambio de AuditPolicy solo amplia lo que se audita (no oculta nada)
+    param([Parameter(Mandatory)]$Diff)
+    if ($Diff.Category -ne 'AuditPolicy' -or $Diff.Change -ne 'Modificado') { return $false }
+    if ([string]$Diff.Detail -notmatch '^ANTES: (.*)\s+->\s+AHORA: (.*)$') { return $false }
+    $old = Get-SUAuditLevel (($Matches[1].Trim() -split '=', 2)[-1])
+    $new = Get-SUAuditLevel (($Matches[2].Trim() -split '=', 2)[-1])
+    if ($null -eq $old -or $null -eq $new) { return $false }
+    return (($new -band $old) -eq $old -and $new -ne $old)
+}
+
 function Get-SUItemKey {
     param([string]$Item)
     $k = ($Item -split '\|')[0]
@@ -170,6 +231,15 @@ function Invoke-SUIntegrityCheck {
             foreach ($p in $paths) { if ($low.Contains($p)) { return $false } }
             return $true
         })
+
+    # Ampliar la auditoria no oculta nada: se acepta sola en la linea base
+    $wider = @($diffs | Where-Object { Test-SUAuditIncrease $_ })
+    if ($wider.Count -gt 0) {
+        $before = @{ AuditPolicy = @($wider | ForEach-Object { ($_.Detail -replace '^ANTES: (.*?)\s+->\s+AHORA: .*$', '$1').Trim() }) }
+        $after = @{ AuditPolicy = @($wider | ForEach-Object { ($_.Detail -replace '^ANTES: .*?\s+->\s+AHORA: (.*)$', '$1').Trim() }) }
+        Update-SUBaselineDelta -Before $before -After $after -Reason 'auditoria ampliada (no reduce la visibilidad)' | Out-Null
+        $diffs = @($diffs | Where-Object { -not (Test-SUAuditIncrease $_) })
+    }
 
     # Auto-remediación de lo más crítico
     if ($cfg.Integrity.AutoRemediateFirewall) {

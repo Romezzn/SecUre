@@ -34,6 +34,26 @@ function Invoke-SUTweak {
     Write-SULog "$verb ajuste de hardening: $($tw.Content)"
 }
 
+function Invoke-SUTweaks {
+    # Aplica/deshace varios ajustes y lleva a la linea base de integridad solo lo que ellos cambian,
+    # para que SecUre no se alerte de sus propios cambios
+    param([Parameter(Mandatory)][string[]]$Keys, [switch]$Undo)
+    $cats = @('FirewallProfiles', 'LocalUsers', 'Services', 'SecurityRegistry', 'AuditPolicy', 'Defender')
+    $haveBase = Test-Path (Get-SUPath 'Baseline')
+    $before = $null
+    if ($haveBase) { try { $before = Get-SUSystemSnapshot -Categories $cats } catch {} }
+    $errs = @()
+    foreach ($k in $Keys) { try { Invoke-SUTweak -Key $k -Undo:$Undo } catch { $errs += "$k : $($_.Exception.Message)" } }
+    if ($before) {
+        try {
+            $after = Get-SUSystemSnapshot -Categories $cats
+            $verb = if ($Undo) { 'deshechos' } else { 'aplicados' }
+            Update-SUBaselineDelta -Before $before -After $after -Reason "ajustes de hardening $verb desde SecUre" | Out-Null
+        } catch { Write-SULog "No se pudo actualizar la linea base tras los ajustes: $($_.Exception.Message)" -Level Warning }
+    }
+    return , $errs
+}
+
 function Test-SUTweak {
     # $true aplicado, $false no aplicado, $null desconocido
     param([Parameter(Mandatory)]$Tweak)
