@@ -190,7 +190,7 @@
                             <TextBlock Name="EngineDetail" Text="Estado del motor..." Margin="0,0,0,10"/>
                             <WrapPanel>
                                 <Button Name="BtnInstallEngine" Content="Instalar / actualizar motor" Style="{StaticResource Primary}"/>
-                                <Button Name="BtnStartEngine" Content="Iniciar"/>
+                                <Button Name="BtnStartEngine" Content="Iniciar / reiniciar" ToolTip="Si el motor está colgado lo detiene y lo vuelve a arrancar"/>
                                 <Button Name="BtnStopEngine" Content="Detener"/>
                                 <Button Name="BtnRunCycle" Content="Ejecutar análisis ahora"/>
                                 <Button Name="BtnUninstallEngine" Content="Desinstalar motor" Style="{StaticResource Danger}"/>
@@ -209,7 +209,10 @@
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <DataGrid Name="AlertsGrid" SelectionMode="Single" ToolTip="Pulsa una alerta para ver el detalle">
+                            <DataGrid Name="AlertsGrid" SelectionMode="Single" ToolTip="Pulsa una alerta para ver el detalle; botón derecho para más opciones">
+                                <DataGrid.ContextMenu>
+                                    <ContextMenu/>
+                                </DataGrid.ContextMenu>
                                 <DataGrid.Columns>
                                     <DataGridTextColumn Header="Fecha" Binding="{Binding TimeText}" Width="125"/>
                                     <DataGridTextColumn Header="Nivel" Binding="{Binding Severity}" Width="70"/>
@@ -446,6 +449,23 @@
                             <Button Name="BtnWlRemove" Content="Quitar seleccionadas"/>
                             <Button Name="BtnWlRebuild" Content="Reaplicar a países/listas"/>
                         </WrapPanel>
+                    </StackPanel>
+                    <!-- Procesos excluidos -->
+                    <StackPanel DockPanel.Dock="Bottom" Margin="0,14,0,0">
+                        <TextBlock Text="Procesos excluidos" Style="{StaticResource H1}"/>
+                        <TextBlock Style="{StaticResource Hint}" Text="Programas de confianza (por ejemplo IPBan) cuyas acciones no generan alertas: reglas de Firewall que crean o cambian, servicios que instalan... Integridad también ignora las reglas que tocan. Puedes añadirlos con el botón derecho sobre una alerta del Panel."/>
+                        <WrapPanel>
+                            <Button Name="BtnProcAdd" Content="Añadir programa..."/>
+                            <Button Name="BtnProcRunning" Content="Añadir proceso en ejecución..."/>
+                            <Button Name="BtnProcRemove" Content="Quitar seleccionados"/>
+                        </WrapPanel>
+                        <DataGrid Name="ProcessGrid" Height="150">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Programa" Binding="{Binding Path}" Width="*"/>
+                                <DataGridTextColumn Header="Añadido" Binding="{Binding Added}" Width="140"/>
+                                <DataGridTextColumn Header="Comentario" Binding="{Binding Comment}" Width="260"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
                     </StackPanel>
                     <DataGrid Name="WhitelistGrid">
                         <DataGrid.Columns>

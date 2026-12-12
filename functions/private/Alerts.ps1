@@ -16,7 +16,9 @@ function Send-SUAlert {
         [string]$Ip = '',
         # Resumen de una línea para la tabla y desglose para el panel de detalle
         [string]$Summary = '',
-        [System.Collections.IDictionary]$Details
+        [System.Collections.IDictionary]$Details,
+        # Programas implicados (para poder excluirlos con el botón derecho)
+        [string[]]$Processes
     )
     if (-not $Summary) { $Summary = Get-SUShortText $Message }
     $evt = [ordered]@{
@@ -30,6 +32,7 @@ function Send-SUAlert {
         Computer = $env:COMPUTERNAME
     }
     if ($Details) { $evt.Details = $Details }
+    if ($Processes) { $evt.Processes = @($Processes) }
     try {
         $line = ConvertTo-Json -InputObject $evt -Compress -Depth 4
         [IO.File]::AppendAllText((Get-SUPath 'Events'), $line + [Environment]::NewLine, (New-Object Text.UTF8Encoding($false)))

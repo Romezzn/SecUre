@@ -48,6 +48,8 @@ function Invoke-SUIntrusionScan {
     $since = Get-SUStateDate 'LastIntrusionScan'
     if ($since -eq [datetime]::MinValue -or ($now - $since).TotalHours -gt 24) { $since = $now.AddMinutes(-5) }
     $protected = $null
+    $exclusions = $null
+    $learned = @()
     $total = 0
     foreach ($rule in @($int.Events | Where-Object { $_ -and $_.Enabled })) {
         if ($rule.Type -eq 'RdpLogon' -and -not $int.AlertRdpLogons) { continue }
@@ -68,16 +70,24 @@ function Invoke-SUIntrusionScan {
                     $severity = 'Warning'; $title = 'Inicio de sesión RDP desde IP fuera de excepciones'
                 }
             }
+            $v = @{}
+            foreach ($f in 'SubjectUserName', 'SubjectDomainName', 'TargetUserName', 'TargetDomainName', 'MemberName', 'AccountName', 'ModifyingUser', 'ModifyingApplication', 'TaskName', 'ServiceName', 'ImagePath', 'RuleName', 'RuleId', 'Threat Name', 'Path', 'Action Name', 'Old Value', 'New Value', 'WorkstationName', 'ProcessName', 'NewProcessName', 'Application') {
+                $x = Get-SUEventDataValue -Xml $xml -Field $f
+                if ($x -and $x -ne '-') { $v[$f] = $x }
+            }
+            # Procesos que hicieron el cambio (no la ruta de una amenaza de Defender: esa no se puede excluir desde aquí)
+            $procs = @(@($v.ModifyingApplication, $v.ProcessName, $v.NewProcessName, $v.Application, $v.ImagePath) | ForEach-Object { ConvertTo-SUProcessPath $_ } | Where-Object { $_ } | Select-Object -Unique)
+            if (-not $exclusions) { $exclusions = Get-SUProcessExclusions }
+            if ($procs.Count -and (Find-SUExcludedProcess -Processes $procs -Exclusions $exclusions)) {
+                # Proceso de confianza: sin alerta. Si tocó una regla del Firewall, integridad también la ignorará.
+                if ($v.RuleId -or $v.RuleName) { $learned += @($v.RuleId, $v.RuleName) }
+                continue
+            }
             $total++
             if ($sent -ge [int]$int.MaxAlertsPerRule) { $skipped++; continue }
             $details = Get-SUEventFields -Xml $xml -Fields @($rule.Fields)
             $msg = "Evento $($e.Id) en $($rule.LogName) a las $($e.TimeCreated.ToString('HH:mm:ss')). $details"
             # Desglose: quién lo hizo, sobre qué, dónde, cómo y por qué importa
-            $v = @{}
-            foreach ($f in 'SubjectUserName', 'SubjectDomainName', 'TargetUserName', 'TargetDomainName', 'MemberName', 'AccountName', 'ModifyingUser', 'ModifyingApplication', 'TaskName', 'ServiceName', 'ImagePath', 'RuleName', 'Threat Name', 'Path', 'Action Name', 'Old Value', 'New Value', 'WorkstationName', 'ProcessName') {
-                $x = Get-SUEventDataValue -Xml $xml -Field $f
-                if ($x -and $x -ne '-') { $v[$f] = $x }
-            }
             $who = @()
             if ($v.SubjectUserName) { $who += "Hecho por: $(if ($v.SubjectDomainName) { "$($v.SubjectDomainName)\" })$($v.SubjectUserName)" }
             if ($v.ModifyingUser) { $who += "Hecho por: $($v.ModifyingUser)" }
@@ -103,13 +113,14 @@ function Invoke-SUIntrusionScan {
                 Recomendacion = $exp[1]
                 Datos         = (Get-SUEventFields -Xml $xml -Fields @())
             }
-            Send-SUAlert -Severity $severity -Category 'Intrusión' -Title $title -Message $msg -Ip ([string]$ip) -Summary (Get-SUShortText $sum) -Details $det
+            Send-SUAlert -Severity $severity -Category 'Intrusión' -Title $title -Message $msg -Ip ([string]$ip) -Summary (Get-SUShortText $sum) -Details $det -Processes $procs
             $sent++
         }
         if ($skipped -gt 0) {
             Send-SUAlert -Severity $rule.Severity -Category 'Intrusión' -Title "$($rule.Name) (resumen)" -Message "Se omitieron $skipped eventos adicionales de este tipo en este ciclo."
         }
     }
+    if ($learned.Count) { Add-SULearnedRules -Rules $learned }
     Update-SUState @{ LastIntrusionScan = $now.ToString('s') }
     return $total
 }

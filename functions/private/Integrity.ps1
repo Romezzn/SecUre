@@ -155,6 +155,21 @@ function Invoke-SUIntegrityCheck {
     $diffs = Compare-SUBaseline
     $state = @{ LastIntegrity = (Get-SUNowText) }
     if (-not $diffs) { $diffs = @() }
+    # Cambios hechos por procesos excluidos (p. ej. las reglas que crea IPBan) no cuentan
+    $ex = Get-SUProcessExclusions
+    $rules = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($r in @($ex.LearnedRules)) { if ($r) { [void]$rules.Add([string]$r) } }
+    $paths = @($ex.Entries | Where-Object { $_ -and ([string]$_.Path).Contains('\') } | ForEach-Object { [string]$_.Path })
+    $diffs = @($diffs | Where-Object {
+            $d = $_
+            if ($d.Category -eq 'FirewallRules') {
+                $parts = ([string]$d.Detail -split '\s+->\s+')[-1].Replace('AHORA: ', '').Split('|')
+                if ($rules.Contains([string]$d.Item) -or ($parts.Count -gt 1 -and $rules.Contains($parts[1]))) { return $false }
+            }
+            $low = ([string]$d.Detail).ToLowerInvariant()
+            foreach ($p in $paths) { if ($low.Contains($p)) { return $false } }
+            return $true
+        })
 
     # Auto-remediación de lo más crítico
     if ($cfg.Integrity.AutoRemediateFirewall) {

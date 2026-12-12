@@ -36,20 +36,8 @@ function Invoke-SUBackground {
         [scriptblock]$OnComplete,
         [string]$BusyText = 'Trabajando...'
     )
-    $iss = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
-    foreach ($f in (Get-ChildItem function: | Where-Object { $_.Name -like '*-SU*' })) {
-        $iss.Commands.Add((New-Object System.Management.Automation.Runspaces.SessionStateFunctionEntry($f.Name, $f.Definition)))
-    }
-    $iss.Variables.Add((New-Object System.Management.Automation.Runspaces.SessionStateVariableEntry('sync', $sync, $null)))
-    $rs = [runspacefactory]::CreateRunspace($iss)
-    $rs.ApartmentState = 'STA'
-    $rs.ThreadOptions = 'ReuseThread'
-    $rs.Open()
-    $ps = [powershell]::Create()
-    $ps.Runspace = $rs
-    [void]$ps.AddScript($ScriptBlock.ToString())
-    foreach ($a in $ArgumentList) { [void]$ps.AddArgument($a) }
-    $handle = $ps.BeginInvoke()
+    $job = Start-SURunspaceJob -ScriptBlock $ScriptBlock -ArgumentList $ArgumentList
+    $ps = $job.PS; $rs = $job.RS; $handle = $job.Handle
     Set-SUBusy $true $BusyText
 
     $timer = New-Object System.Windows.Threading.DispatcherTimer
@@ -234,12 +222,14 @@ function Update-SUDashboard {
     try {
         $st = Get-SUEngineStatus
         $sync.EngineBadgeText.Text = "Motor: $($st.Text)"
-        $sync.EngineBadge.Background = if ($st.Alive) { '#15803D' } elseif ($st.Installed) { '#B45309' } else { '#7F1D1D' }
+        $sync.EngineBadge.Background = if ($st.Alive) { '#15803D' } elseif ($st.Hung) { '#B91C1C' } elseif ($st.Installed) { '#B45309' } else { '#7F1D1D' }
         $state = Get-SUState
         $hb = if ($st.Heartbeat -ne [datetime]::MinValue) { $st.Heartbeat.ToString('yyyy-MM-dd HH:mm:ss') } else { 'nunca' }
         $lc = $state.LastCycle
         $lcText = if ($lc) { ($lc.PSObject.Properties | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join '  ' } else { '-' }
-        $sync.EngineDetail.Text = "Motor: $($st.Text)   |   Último latido: $hb   |   Duración del ciclo: $($state.LastCycleMs) ms`nÚltimo ciclo: $lcText"
+        $now = if ($st.Step) { "   |   Paso actual: $($st.Step)" } else { '' }
+        $sync.EngineDetail.Text = "Motor: $($st.Text)   |   Último latido: $hb$now   |   Duración del ciclo: $($state.LastCycleMs) ms`nÚltimo ciclo: $lcText"
+        if ($st.Hung) { $sync.EngineDetail.Text += "`nEl motor no responde: pulsa 'Iniciar / reiniciar' y revisa el Registro (verás qué paso tardó demasiado)." }
         $cfg = Get-SUConfig
         $sync.StatBlocked.Text = [string]@((Get-SUBlockList).Entries | Where-Object { $_ }).Count
         $sync.StatCountries.Text = if ($cfg.Geo.Enabled) { [string]@($cfg.Geo.Countries | Where-Object { $_ }).Count } else { '0' }
@@ -249,6 +239,11 @@ function Update-SUDashboard {
         $alerts = @(Get-SUAlerts -Last 400)
         $sync.StatAlerts.Text = [string]@($alerts | Where-Object { [string]$_.Time -ge $since -and $_.Severity -ne 'Info' }).Count
         if ($sync.MainTabs.SelectedIndex -eq 0) {
+            # Las alertas de procesos excluidos (también las anteriores a la exclusión) no se muestran
+            $ex = Get-SUProcessExclusions
+            if (@($ex.Entries | Where-Object { $_ }).Count) {
+                $alerts = @($alerts | Where-Object { $pp = @(Get-SUAlertProcesses -Alert $_); $pp.Count -eq 0 -or -not (Find-SUExcludedProcess -Processes $pp -Exclusions $ex) })
+            }
             $sync.AlertsGrid.ItemsSource = @($alerts | Select-Object -First 200 | ForEach-Object {
                     $sum = if ($_.PSObject.Properties['Summary'] -and $_.Summary) { [string]$_.Summary } else { Get-SUShortText ([string]$_.Message) }
                     [pscustomobject]@{ TimeText = (ConvertTo-SUDateText $_.Time); Severity = $_.Severity; Category = $_.Category; Title = $_.Title; SummaryText = $sum; Raw = $_ } })
@@ -309,6 +304,68 @@ function Show-SUDetail {
 function Update-SUWhitelistGrid {
     $sync.WhitelistGrid.ItemsSource = @((Get-SUWhitelist).Entries | Where-Object { $_ } | ForEach-Object {
             [pscustomobject]@{ Address = $_.Address; Comment = $_.Comment; Added = (ConvertTo-SUDateText $_.Added) } })
+    $sync.ProcessGrid.ItemsSource = @((Get-SUProcessExclusions).Entries | Where-Object { $_ } | ForEach-Object {
+            [pscustomobject]@{ Path = $_.Path; Comment = $_.Comment; Added = (ConvertTo-SUDateText $_.Added) } })
+}
+
+function New-SUMenuItem {
+    param([string]$Header, [scriptblock]$OnClick, $Tag, [bool]$Enabled = $true)
+    $mi = New-Object System.Windows.Controls.MenuItem
+    $mi.Header = $Header; $mi.Tag = $Tag; $mi.IsEnabled = $Enabled
+    if ($OnClick) { $mi.Add_Click($OnClick) }
+    return $mi
+}
+
+function Update-SUAlertsMenu {
+    # Menú del botón derecho de una alerta: excluir sus procesos, bloquear / permitir su IP, ver detalle, copiar
+    $menu = $sync.AlertsGrid.ContextMenu
+    $menu.Items.Clear()
+    $row = $sync.AlertsGrid.SelectedItem
+    if (-not $row) { [void]$menu.Items.Add((New-SUMenuItem -Header 'Selecciona una alerta' -Enabled $false)); return }
+    $a = $row.Raw
+    $sync.AlertDetailItem = $a
+    $procs = @(Get-SUAlertProcesses -Alert $a)
+    $ex = Get-SUProcessExclusions
+    if ($procs.Count -eq 0) {
+        [void]$menu.Items.Add((New-SUMenuItem -Header 'Esta alerta no indica ningún proceso' -Enabled $false))
+    }
+    foreach ($p in $procs) {
+        $leaf = Split-Path $p -Leaf
+        if (Find-SUExcludedProcess -Processes @($p) -Exclusions $ex) {
+            [void]$menu.Items.Add((New-SUMenuItem -Header "$leaf ya está excluido" -Enabled $false))
+            continue
+        }
+        [void]$menu.Items.Add((New-SUMenuItem -Header "Excluir proceso: $leaf  ($p)" -Tag @{ Path = $p; Title = [string]$a.Title } -OnClick {
+                    param($s, $e)
+                    $t = $s.Tag
+                    if (-not (Confirm-SU "Las acciones de $($t.Path) dejarán de generar alertas (reglas de Firewall, servicios...).`nÚsalo solo con programas de confianza como IPBan. ¿Continuar?")) { return }
+                    try { [void](Add-SUProcessExclusion -Path $t.Path -Comment "Desde la alerta: $($t.Title)") } catch { Show-SUMessage $_.Exception.Message -Icon Error; return }
+                    Set-SUStatus "Proceso excluido: $($t.Path)"
+                    Update-SUWhitelistGrid; Update-SUDashboard
+                }))
+        [void]$menu.Items.Add((New-SUMenuItem -Header "Excluir cualquier $leaf (en cualquier carpeta)" -Tag @{ Path = $leaf; Title = [string]$a.Title } -OnClick {
+                    param($s, $e)
+                    $t = $s.Tag
+                    if (-not (Confirm-SU "Cualquier programa llamado $($t.Path), esté donde esté, dejará de generar alertas. Es menos seguro que excluir la ruta completa. ¿Continuar?")) { return }
+                    try { [void](Add-SUProcessExclusion -Path $t.Path -Comment "Desde la alerta: $($t.Title)") } catch { Show-SUMessage $_.Exception.Message -Icon Error; return }
+                    Set-SUStatus "Proceso excluido: $($t.Path)"
+                    Update-SUWhitelistGrid; Update-SUDashboard
+                }))
+    }
+    [void]$menu.Items.Add((New-Object System.Windows.Controls.Separator))
+    $hasIp = [bool]($a.PSObject.Properties['Ip'] -and $a.Ip)
+    $ipText = if ($hasIp) { " $($a.Ip)" } else { '' }
+    [void]$menu.Items.Add((New-SUMenuItem -Header "Bloquear IP$ipText" -Enabled $hasIp -OnClick { $sync.BtnAlertDetailBlock.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))) }))
+    [void]$menu.Items.Add((New-SUMenuItem -Header "Añadir IP$ipText a excepciones" -Enabled $hasIp -OnClick { $sync.BtnAlertDetailAllow.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))) }))
+    [void]$menu.Items.Add((New-Object System.Windows.Controls.Separator))
+    [void]$menu.Items.Add((New-SUMenuItem -Header 'Ver detalle' -OnClick {
+                $r = $sync.AlertsGrid.SelectedItem
+                if ($r) { Show-SUDetail -Prefix 'Alert' -Item $r.Raw -Title "[$($r.Severity)] $($r.Title)" }
+            }))
+    [void]$menu.Items.Add((New-SUMenuItem -Header 'Copiar detalle' -OnClick {
+                $r = $sync.AlertsGrid.SelectedItem
+                if ($r) { Show-SUDetail -Prefix 'Alert' -Item $r.Raw -Title "[$($r.Severity)] $($r.Title)"; [System.Windows.Clipboard]::SetText($sync.AlertDetailText); Set-SUStatus 'Detalle copiado al portapapeles.' }
+            }))
 }
 
 function Update-SULogView {

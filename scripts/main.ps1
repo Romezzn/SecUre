@@ -61,7 +61,15 @@ $sync.BtnInstallEngine.Add_Click({
             Update-SUDashboard
         }
     })
-$sync.BtnStartEngine.Add_Click({ try { Start-SUEngineTask; Set-SUStatus 'Motor iniciado.' } catch { Show-SUMessage $_.Exception.Message -Icon Error }; Update-SUDashboard })
+$sync.BtnStartEngine.Add_Click({
+        try {
+            $st = Get-SUEngineStatus
+            if ($st.TaskState -eq 'Running') { Stop-SUEngineTask; Start-Sleep -Milliseconds 800 }
+            Update-SUState @{ Heartbeat = ''; CurrentStep = ''; BackgroundTask = '' }
+            Start-SUEngineTask; Set-SUStatus 'Motor (re)iniciado.'
+        } catch { Show-SUMessage $_.Exception.Message -Icon Error }
+        Update-SUDashboard
+    })
 $sync.BtnStopEngine.Add_Click({
         if (Confirm-SU 'Detener el motor deja el servidor sin detección automática (los bloqueos existentes siguen activos). ¿Continuar?') {
             Stop-SUEngineTask; Set-SUStatus 'Motor detenido (se relanzará en 5 minutos salvo que lo desinstales).'; Update-SUDashboard
@@ -105,6 +113,7 @@ $sync.AlertsGrid.Add_SelectionChanged({
         $hasIp = [bool]($row.Raw.PSObject.Properties['Ip'] -and $row.Raw.Ip)
         $sync.BtnAlertDetailBlock.IsEnabled = $hasIp; $sync.BtnAlertDetailAllow.IsEnabled = $hasIp
     })
+$sync.AlertsGrid.Add_ContextMenuOpening({ Update-SUAlertsMenu })
 $sync.BtnAlertDetailClose.Add_Click({ $sync.AlertDetailPanel.Visibility = 'Collapsed'; $sync.AlertsGrid.UnselectAll() })
 $sync.BtnAlertDetailCopy.Add_Click({ if ($sync.AlertDetailText) { [System.Windows.Clipboard]::SetText($sync.AlertDetailText); Set-SUStatus 'Detalle copiado al portapapeles.' } })
 $sync.BtnAlertDetailBlock.Add_Click({
@@ -280,6 +289,28 @@ $sync.BtnWlRemove.Add_Click({
         Update-SUWhitelistGrid; Update-SUDashboard; Invoke-SURebuildListRules
     })
 $sync.BtnWlRebuild.Add_Click({ Invoke-SURebuildListRules })
+$sync.BtnProcAdd.Add_Click({
+        $dlg = New-Object Microsoft.Win32.OpenFileDialog
+        $dlg.Filter = 'Programas (*.exe)|*.exe|Todos|*.*'; $dlg.Title = 'Programa de confianza que no debe generar alertas'
+        if (-not $dlg.ShowDialog()) { return }
+        try { [void](Add-SUProcessExclusion -Path $dlg.FileName -Comment 'Añadido a mano') } catch { Show-SUMessage $_.Exception.Message -Icon Error; return }
+        Update-SUWhitelistGrid; Update-SUDashboard
+    })
+$sync.BtnProcRunning.Add_Click({
+        $list = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path } | Sort-Object Path -Unique |
+                Select-Object @{ n = 'Proceso'; e = { $_.ProcessName } }, @{ n = 'Ruta'; e = { $_.Path } }, @{ n = 'Descripción'; e = { $_.Description } })
+        $pick = @($list | Out-GridView -Title 'Elige los procesos de confianza (Ctrl+clic para varios) y pulsa Aceptar' -PassThru)
+        if ($pick.Count -eq 0) { return }
+        foreach ($p in $pick) { try { [void](Add-SUProcessExclusion -Path $p.Ruta -Comment "Proceso en ejecución: $($p.Proceso)") } catch {} }
+        Update-SUWhitelistGrid; Update-SUDashboard
+    })
+$sync.BtnProcRemove.Add_Click({
+        $sel = @($sync.ProcessGrid.SelectedItems | ForEach-Object { $_.Path })
+        if ($sel.Count -eq 0) { return }
+        if (-not (Confirm-SU "¿Volver a vigilar: $($sel -join ', ')?")) { return }
+        Remove-SUProcessExclusion -Path $sel
+        Update-SUWhitelistGrid; Update-SUDashboard
+    })
 
 # --------------------------------------- Integridad --------------------------------------
 $sync.BtnIntegrityCheck.Add_Click({
@@ -344,7 +375,7 @@ $sync.BtnExportConfig.Add_Click({
         $dlg = New-Object Microsoft.Win32.SaveFileDialog
         $dlg.Filter = 'ZIP (*.zip)|*.zip'; $dlg.FileName = "secure-backup-$env:COMPUTERNAME-$(Get-Date -Format yyyyMMdd)"
         if ($dlg.ShowDialog()) {
-            $files = @('Config', 'Whitelist', 'Blocked', 'Baseline') | ForEach-Object { Get-SUPath $_ } | Where-Object { Test-Path $_ }
+            $files = @('Config', 'Whitelist', 'Processes', 'Blocked', 'Baseline') | ForEach-Object { Get-SUPath $_ } | Where-Object { Test-Path $_ }
             Compress-Archive -Path $files -DestinationPath $dlg.FileName -Force
             Set-SUStatus "Copia guardada en $($dlg.FileName)"
         }
@@ -356,7 +387,7 @@ $sync.BtnImportConfig.Add_Click({
         if (-not (Confirm-SU 'Se reemplazarán la configuración, excepciones y bloqueos actuales. ¿Continuar?')) { return }
         $tmp = Join-Path $env:TEMP ("secure-import-" + [guid]::NewGuid())
         Expand-Archive -Path $dlg.FileName -DestinationPath $tmp -Force
-        foreach ($n in 'config.json', 'whitelist.json', 'blocked.json', 'baseline.json') {
+        foreach ($n in 'config.json', 'whitelist.json', 'processes.json', 'blocked.json', 'baseline.json') {
             $src = Join-Path $tmp $n
             if (Test-Path $src) {
                 if (-not (Read-SUJson -Path $src)) { Show-SUMessage "$n no es un JSON válido; se omite." -Icon Warning; continue }
@@ -383,7 +414,7 @@ $sync.MainTabs.Add_SelectionChanged({
 
 $sync.RefreshTimer = New-Object System.Windows.Threading.DispatcherTimer
 $sync.RefreshTimer.Interval = [TimeSpan]::FromSeconds(10)
-$sync.RefreshTimer.Add_Tick({ if ($sync.BusyCount -eq 0) { Update-SUDashboard } })
+$sync.RefreshTimer.Add_Tick({ if ($sync.BusyCount -eq 0 -and -not $sync.AlertsGrid.ContextMenu.IsOpen) { Update-SUDashboard } })
 
 $sync.Form.Add_ContentRendered({
         Update-SUDashboard

@@ -9,6 +9,7 @@ function Get-SUPath {
         'Root'      { return $base }
         'Config'    { return (Join-Path $base 'config.json') }
         'Whitelist' { return (Join-Path $base 'whitelist.json') }
+        'Processes' { return (Join-Path $base 'processes.json') }
         'Blocked'   { return (Join-Path $base 'blocked.json') }
         'State'     { return (Join-Path $base 'state.json') }
         'Baseline'  { return (Join-Path $base 'baseline.json') }
@@ -53,6 +54,25 @@ function Write-SUJson {
 function Test-SUIsObject {
     param($Value)
     return ($null -ne $Value -and $Value.GetType().FullName -eq 'System.Management.Automation.PSCustomObject')
+}
+
+function Start-SURunspaceJob {
+    # Ejecuta un scriptblock en un runspace aparte con todas las funciones *-SU* y $sync. Devuelve @{ PS; RS; Handle }.
+    param([Parameter(Mandatory)][scriptblock]$ScriptBlock, [object[]]$ArgumentList = @())
+    $iss = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
+    foreach ($f in (Get-ChildItem function: | Where-Object { $_.Name -like '*-SU*' })) {
+        $iss.Commands.Add((New-Object System.Management.Automation.Runspaces.SessionStateFunctionEntry($f.Name, $f.Definition)))
+    }
+    $iss.Variables.Add((New-Object System.Management.Automation.Runspaces.SessionStateVariableEntry('sync', $sync, $null)))
+    $rs = [runspacefactory]::CreateRunspace($iss)
+    $rs.ApartmentState = 'STA'
+    $rs.ThreadOptions = 'ReuseThread'
+    $rs.Open()
+    $ps = [powershell]::Create()
+    $ps.Runspace = $rs
+    [void]$ps.AddScript($ScriptBlock.ToString())
+    foreach ($a in $ArgumentList) { [void]$ps.AddArgument($a) }
+    return @{ PS = $ps; RS = $rs; Handle = $ps.BeginInvoke() }
 }
 
 function Invoke-SULocked {
