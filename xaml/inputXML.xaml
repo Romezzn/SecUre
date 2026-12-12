@@ -1,0 +1,539 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="SecUre - Seguridad todo-en-uno para Windows Server"
+        Width="1220" Height="800" MinWidth="1000" MinHeight="650"
+        WindowStartupLocation="CenterScreen" Background="#161925" Foreground="#E6E8EF"
+        FontFamily="Segoe UI" FontSize="13">
+    <Window.Resources>
+        <SolidColorBrush x:Key="Card" Color="#1F2333"/>
+        <SolidColorBrush x:Key="Border" Color="#323853"/>
+        <SolidColorBrush x:Key="Accent" Color="#3B82F6"/>
+        <SolidColorBrush x:Key="Muted" Color="#9AA3BF"/>
+
+        <Style TargetType="Button">
+            <Setter Property="Background" Value="#2B3150"/>
+            <Setter Property="Foreground" Value="#E6E8EF"/>
+            <Setter Property="BorderBrush" Value="#3C4470"/>
+            <Setter Property="Padding" Value="12,6"/>
+            <Setter Property="Margin" Value="0,0,8,8"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#3B4470"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="b" Property="Opacity" Value="0.45"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="#2563EB"/>
+            <Setter Property="BorderBrush" Value="#3B82F6"/>
+        </Style>
+        <Style x:Key="Danger" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="#7F1D1D"/>
+            <Setter Property="BorderBrush" Value="#B91C1C"/>
+        </Style>
+        <Style TargetType="TextBox">
+            <Setter Property="Background" Value="#0F121C"/>
+            <Setter Property="Foreground" Value="#E6E8EF"/>
+            <Setter Property="BorderBrush" Value="#3C4470"/>
+            <Setter Property="CaretBrush" Value="#E6E8EF"/>
+            <Setter Property="Padding" Value="6,4"/>
+            <Setter Property="Margin" Value="0,0,8,8"/>
+        </Style>
+        <Style TargetType="CheckBox">
+            <Setter Property="Foreground" Value="#E6E8EF"/>
+            <Setter Property="Margin" Value="0,3,12,3"/>
+        </Style>
+        <Style TargetType="TextBlock">
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style TargetType="ComboBox">
+            <Setter Property="Margin" Value="0,0,8,8"/>
+            <Setter Property="Padding" Value="6,4"/>
+        </Style>
+        <Style TargetType="GroupBox">
+            <Setter Property="Foreground" Value="#93C5FD"/>
+            <Setter Property="BorderBrush" Value="#323853"/>
+            <Setter Property="Margin" Value="0,0,12,12"/>
+            <Setter Property="Padding" Value="10"/>
+        </Style>
+        <Style x:Key="Label" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#9AA3BF"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="0,0,8,8"/>
+        </Style>
+        <Style x:Key="H1" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="18"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0,0,0,10"/>
+        </Style>
+        <Style x:Key="Hint" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#9AA3BF"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Margin" Value="0,0,0,10"/>
+        </Style>
+        <Style TargetType="DataGrid">
+            <Setter Property="Background" Value="#0F121C"/>
+            <Setter Property="Foreground" Value="#E6E8EF"/>
+            <Setter Property="RowBackground" Value="#161A28"/>
+            <Setter Property="AlternatingRowBackground" Value="#1B2030"/>
+            <Setter Property="BorderBrush" Value="#323853"/>
+            <Setter Property="GridLinesVisibility" Value="None"/>
+            <Setter Property="HeadersVisibility" Value="Column"/>
+            <Setter Property="AutoGenerateColumns" Value="False"/>
+            <Setter Property="IsReadOnly" Value="True"/>
+            <Setter Property="CanUserAddRows" Value="False"/>
+            <Setter Property="SelectionMode" Value="Extended"/>
+            <Setter Property="RowHeight" Value="26"/>
+        </Style>
+        <Style TargetType="DataGridColumnHeader">
+            <Setter Property="Background" Value="#252B42"/>
+            <Setter Property="Foreground" Value="#C7CDE0"/>
+            <Setter Property="Padding" Value="8,6"/>
+            <Setter Property="BorderBrush" Value="#323853"/>
+            <Setter Property="BorderThickness" Value="0,0,1,1"/>
+        </Style>
+        <Style TargetType="DataGridCell">
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="6,0"/>
+            <Style.Triggers>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="Background" Value="#2563EB"/>
+                    <Setter Property="Foreground" Value="White"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style TargetType="TabItem">
+            <Setter Property="Foreground" Value="#C7CDE0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="tb" Background="Transparent" CornerRadius="6" Padding="14,9" Margin="0,0,0,4">
+                            <ContentPresenter ContentSource="Header" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="tb" Property="Background" Value="#2563EB"/>
+                                <Setter Property="Foreground" Value="White"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="tb" Property="Opacity" Value="0.9"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <DockPanel>
+        <!-- Cabecera -->
+        <Border DockPanel.Dock="Top" Background="#1A1E2E" BorderBrush="#323853" BorderThickness="0,0,0,1" Padding="18,12">
+            <DockPanel>
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                    <Border Name="EngineBadge" CornerRadius="10" Padding="12,4" Background="#374151">
+                        <TextBlock Name="EngineBadgeText" Text="Motor: ..." Foreground="White" FontWeight="SemiBold"/>
+                    </Border>
+                </StackPanel>
+                <StackPanel>
+                    <TextBlock FontSize="22" FontWeight="Bold"><Run Text="Sec" Foreground="#E6E8EF"/><Run Text="Ure" Foreground="#3B82F6"/></TextBlock>
+                    <TextBlock Name="HeaderSubtitle" Text="Bloqueo de IPs, geobloqueo, fuerza bruta, DDoS, intrusiones e integridad" Foreground="#9AA3BF" FontSize="12"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Barra de estado -->
+        <Border DockPanel.Dock="Bottom" Background="#1A1E2E" BorderBrush="#323853" BorderThickness="0,1,0,0" Padding="14,6">
+            <DockPanel>
+                <ProgressBar Name="BusyBar" DockPanel.Dock="Right" Width="160" Height="8" IsIndeterminate="True" Visibility="Collapsed"/>
+                <TextBlock Name="StatusText" Text="Listo." Foreground="#9AA3BF" VerticalAlignment="Center"/>
+            </DockPanel>
+        </Border>
+
+        <TabControl Name="MainTabs" TabStripPlacement="Left" Background="Transparent" BorderThickness="0" Padding="16,12" Margin="8,10,0,0">
+
+            <!-- ================= PANEL ================= -->
+            <TabItem Header="Panel">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <UniformGrid Columns="5" Grid.Row="0" Margin="0,0,0,12">
+                        <Border Background="{StaticResource Card}" CornerRadius="8" Padding="14" Margin="0,0,10,0">
+                            <StackPanel><TextBlock Text="IPs bloqueadas" Foreground="#9AA3BF"/><TextBlock Name="StatBlocked" Text="0" FontSize="28" FontWeight="Bold"/></StackPanel>
+                        </Border>
+                        <Border Background="{StaticResource Card}" CornerRadius="8" Padding="14" Margin="0,0,10,0">
+                            <StackPanel><TextBlock Text="Países bloqueados" Foreground="#9AA3BF"/><TextBlock Name="StatCountries" Text="0" FontSize="28" FontWeight="Bold"/></StackPanel>
+                        </Border>
+                        <Border Background="{StaticResource Card}" CornerRadius="8" Padding="14" Margin="0,0,10,0">
+                            <StackPanel><TextBlock Text="Excepciones" Foreground="#9AA3BF"/><TextBlock Name="StatWhitelist" Text="0" FontSize="28" FontWeight="Bold"/></StackPanel>
+                        </Border>
+                        <Border Background="{StaticResource Card}" CornerRadius="8" Padding="14" Margin="0,0,10,0">
+                            <StackPanel><TextBlock Text="Alertas 24 h" Foreground="#9AA3BF"/><TextBlock Name="StatAlerts" Text="0" FontSize="28" FontWeight="Bold"/></StackPanel>
+                        </Border>
+                        <Border Background="{StaticResource Card}" CornerRadius="8" Padding="14">
+                            <StackPanel><TextBlock Text="Reglas de Firewall" Foreground="#9AA3BF"/><TextBlock Name="StatRules" Text="0" FontSize="28" FontWeight="Bold"/></StackPanel>
+                        </Border>
+                    </UniformGrid>
+                    <Border Grid.Row="1" Background="{StaticResource Card}" CornerRadius="8" Padding="14" Margin="0,0,0,12">
+                        <StackPanel>
+                            <TextBlock Name="EngineDetail" Text="Estado del motor..." Margin="0,0,0,10"/>
+                            <WrapPanel>
+                                <Button Name="BtnInstallEngine" Content="Instalar / actualizar motor" Style="{StaticResource Primary}"/>
+                                <Button Name="BtnStartEngine" Content="Iniciar"/>
+                                <Button Name="BtnStopEngine" Content="Detener"/>
+                                <Button Name="BtnRunCycle" Content="Ejecutar análisis ahora"/>
+                                <Button Name="BtnUninstallEngine" Content="Desinstalar motor" Style="{StaticResource Danger}"/>
+                                <Button Name="BtnPanic" Content="EMERGENCIA: quitar todas las reglas" Style="{StaticResource Danger}"/>
+                            </WrapPanel>
+                            <TextBlock Name="PrereqText" Style="{StaticResource Hint}" Foreground="#FBBF24" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </Border>
+                    <DockPanel Grid.Row="2">
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                            <Button Name="BtnRefreshAlerts" Content="Actualizar" DockPanel.Dock="Right" Margin="0"/>
+                            <TextBlock Text="Últimas alertas" Style="{StaticResource H1}" Margin="0"/>
+                        </DockPanel>
+                        <DataGrid Name="AlertsGrid">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Fecha" Binding="{Binding Time}" Width="140"/>
+                                <DataGridTextColumn Header="Nivel" Binding="{Binding Severity}" Width="70"/>
+                                <DataGridTextColumn Header="Categoría" Binding="{Binding Category}" Width="130"/>
+                                <DataGridTextColumn Header="Título" Binding="{Binding Title}" Width="260"/>
+                                <DataGridTextColumn Header="Detalle" Binding="{Binding Message}" Width="*"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </DockPanel>
+                </Grid>
+            </TabItem>
+
+            <!-- ================= BLOQUEOS ================= -->
+            <TabItem Header="Bloqueos de IP">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top">
+                        <TextBlock Text="IPs bloqueadas" Style="{StaticResource H1}"/>
+                        <TextBlock Style="{StaticResource Hint}" Text="Bloqueos automáticos (fuerza bruta, DDoS, escaneos) y manuales. Admite IP, CIDR (203.0.113.0/24) o rango (203.0.113.10-203.0.113.50)."/>
+                        <WrapPanel>
+                            <TextBox Name="BlockIpBox" Width="230" ToolTip="IP, CIDR o rango"/>
+                            <TextBox Name="BlockReasonBox" Width="260" ToolTip="Motivo (opcional)"/>
+                            <ComboBox Name="BlockDuration" Width="140" SelectedIndex="4">
+                                <ComboBoxItem Content="1 hora" Tag="60"/>
+                                <ComboBoxItem Content="24 horas" Tag="1440"/>
+                                <ComboBoxItem Content="7 días" Tag="10080"/>
+                                <ComboBoxItem Content="30 días" Tag="43200"/>
+                                <ComboBoxItem Content="Permanente" Tag="0"/>
+                            </ComboBox>
+                            <Button Name="BtnBlock" Content="Bloquear" Style="{StaticResource Primary}"/>
+                        </WrapPanel>
+                        <WrapPanel>
+                            <TextBox Name="BlockFilterBox" Width="230" ToolTip="Filtrar"/>
+                            <Button Name="BtnUnblock" Content="Desbloquear seleccionadas"/>
+                            <Button Name="BtnBlockToWhitelist" Content="Desbloquear y añadir a excepciones"/>
+                            <Button Name="BtnImportBlocks" Content="Importar lista..."/>
+                            <Button Name="BtnExportBlocks" Content="Exportar..."/>
+                            <Button Name="BtnRefreshBlocks" Content="Actualizar"/>
+                            <Button Name="BtnClearBlocks" Content="Desbloquear todo" Style="{StaticResource Danger}"/>
+                        </WrapPanel>
+                    </StackPanel>
+                    <DataGrid Name="BlocksGrid">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="IP / Red" Binding="{Binding Ip}" Width="170"/>
+                            <DataGridTextColumn Header="Origen" Binding="{Binding Source}" Width="130"/>
+                            <DataGridTextColumn Header="Bloqueada" Binding="{Binding Created}" Width="125"/>
+                            <DataGridTextColumn Header="Expira" Binding="{Binding Expires}" Width="125"/>
+                            <DataGridTextColumn Header="Veces" Binding="{Binding Offenses}" Width="55"/>
+                            <DataGridTextColumn Header="Motivo" Binding="{Binding Reason}" Width="*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+
+            <!-- ================= PAÍSES Y LISTAS ================= -->
+            <TabItem Header="Países y listas">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="3*"/>
+                        <ColumnDefinition Width="2*"/>
+                    </Grid.ColumnDefinitions>
+                    <DockPanel Grid.Column="0" Margin="0,0,16,0">
+                        <StackPanel DockPanel.Dock="Top">
+                            <TextBlock Text="Geobloqueo por países" Style="{StaticResource H1}"/>
+                            <TextBlock Style="{StaticResource Hint}" Text="Bloquea todo el tráfico entrante de los países marcados (rangos de ipdeny.com, se actualizan solos). Tus excepciones y redes privadas se recortan automáticamente de los rangos para no dejarte fuera."/>
+                            <CheckBox Name="cfg_Geo_Enabled" Content="Geobloqueo activado"/>
+                            <CheckBox Name="cfg_Geo_IncludeIPv6" Content="Incluir rangos IPv6"/>
+                            <WrapPanel Margin="0,6,0,0">
+                                <TextBox Name="CountryFilter" Width="200" ToolTip="Buscar país"/>
+                                <Button Name="BtnCountriesNone" Content="Desmarcar todos"/>
+                                <Button Name="BtnApplyGeo" Content="Guardar y aplicar" Style="{StaticResource Primary}"/>
+                            </WrapPanel>
+                            <TextBlock Name="GeoSelectedText" Style="{StaticResource Hint}"/>
+                        </StackPanel>
+                        <Border Background="#0F121C" BorderBrush="#323853" BorderThickness="1" CornerRadius="4">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <WrapPanel Name="CountryPanel" Margin="8"/>
+                            </ScrollViewer>
+                        </Border>
+                    </DockPanel>
+                    <StackPanel Grid.Column="1">
+                        <TextBlock Text="Listas de reputación" Style="{StaticResource H1}"/>
+                        <TextBlock Style="{StaticResource Hint}" Text="Listas públicas de IPs maliciosas conocidas. Se descargan y aplican como reglas de Firewall."/>
+                        <CheckBox Name="cfg_Feeds_Enabled" Content="Listas de reputación activadas"/>
+                        <StackPanel Name="FeedsPanel" Margin="0,6,0,6"/>
+                        <WrapPanel>
+                            <TextBlock Text="Actualizar cada (horas)" Style="{StaticResource Label}"/>
+                            <TextBox Name="cfg_Feeds_RefreshHours" Width="60"/>
+                        </WrapPanel>
+                        <Button Name="BtnApplyFeeds" Content="Guardar y aplicar listas" Style="{StaticResource Primary}" HorizontalAlignment="Left"/>
+                        <TextBlock Text="Buscar país de una IP" Style="{StaticResource H1}" Margin="0,16,0,8"/>
+                        <WrapPanel>
+                            <TextBox Name="LookupIpBox" Width="180"/>
+                            <Button Name="BtnLookupIp" Content="Buscar"/>
+                        </WrapPanel>
+                        <TextBlock Name="LookupResult" Style="{StaticResource Hint}" Text="Solo busca en los países ya descargados."/>
+                    </StackPanel>
+                </Grid>
+            </TabItem>
+
+            <!-- ================= DETECCIÓN ================= -->
+            <TabItem Header="Detección">
+                <DockPanel>
+                    <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+                        <Button Name="BtnSaveDetection" Content="Guardar configuración" Style="{StaticResource Primary}"/>
+                        <Button Name="BtnReloadDetection" Content="Descartar cambios"/>
+                    </WrapPanel>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <GroupBox Header="Fuerza bruta (RDP, SMB, SQL Server, SSH, Kerberos...)">
+                                <StackPanel>
+                                    <CheckBox Name="cfg_BruteForce_Enabled" Content="Activado"/>
+                                    <WrapPanel>
+                                        <TextBlock Text="Bloquear tras" Style="{StaticResource Label}"/><TextBox Name="cfg_BruteForce_Threshold" Width="55"/>
+                                        <TextBlock Text="intentos fallidos en" Style="{StaticResource Label}"/><TextBox Name="cfg_BruteForce_WindowMinutes" Width="55"/>
+                                        <TextBlock Text="minutos, durante" Style="{StaticResource Label}"/><TextBox Name="cfg_BruteForce_BlockMinutes" Width="70"/>
+                                        <TextBlock Text="minutos." Style="{StaticResource Label}"/>
+                                    </WrapPanel>
+                                    <WrapPanel>
+                                        <TextBlock Text="Bloqueo permanente tras" Style="{StaticResource Label}"/><TextBox Name="cfg_BruteForce_PermanentAfter" Width="55"/>
+                                        <TextBlock Text="reincidencias (0 = nunca)." Style="{StaticResource Label}"/>
+                                    </WrapPanel>
+                                    <TextBlock Text="Fuentes vigiladas:" Foreground="#9AA3BF" Margin="0,4,0,4"/>
+                                    <StackPanel Name="BruteSourcesPanel"/>
+                                </StackPanel>
+                            </GroupBox>
+                            <GroupBox Header="DDoS / inundación de conexiones">
+                                <StackPanel>
+                                    <CheckBox Name="cfg_DDoS_Enabled" Content="Activado"/>
+                                    <WrapPanel>
+                                        <TextBlock Text="Máx. conexiones por IP" Style="{StaticResource Label}"/><TextBox Name="cfg_DDoS_MaxConnectionsPerIp" Width="60"/>
+                                        <TextBlock Text="Máx. SYN medio abiertas por IP" Style="{StaticResource Label}"/><TextBox Name="cfg_DDoS_MaxSynPerIp" Width="60"/>
+                                        <TextBlock Text="Alerta SYN flood total" Style="{StaticResource Label}"/><TextBox Name="cfg_DDoS_SynFloodThreshold" Width="60"/>
+                                    </WrapPanel>
+                                    <WrapPanel>
+                                        <TextBlock Text="Solo estos puertos (vacío = todos)" Style="{StaticResource Label}"/><TextBox Name="cfg_DDoS_Ports" Width="200"/>
+                                        <TextBlock Text="Bloquear (min)" Style="{StaticResource Label}"/><TextBox Name="cfg_DDoS_BlockMinutes" Width="60"/>
+                                    </WrapPanel>
+                                    <TextBlock Style="{StaticResource Hint}" Text="Protege frente a inundaciones de conexiones de capa 4/7 desde pocas IPs. Un DDoS volumétrico distribuido se debe mitigar aguas arriba (proveedor, Cloudflare, etc.)."/>
+                                </StackPanel>
+                            </GroupBox>
+                            <GroupBox Header="Escaneo de puertos y puertos trampa">
+                                <StackPanel>
+                                    <CheckBox Name="cfg_PortScan_Enabled" Content="Detectar escaneos de puertos (requiere log del Firewall, ver Hardening)"/>
+                                    <WrapPanel>
+                                        <TextBlock Text="Bloquear si toca" Style="{StaticResource Label}"/><TextBox Name="cfg_PortScan_DistinctPorts" Width="55"/>
+                                        <TextBlock Text="puertos distintos en" Style="{StaticResource Label}"/><TextBox Name="cfg_PortScan_WindowMinutes" Width="55"/>
+                                        <TextBlock Text="min, durante" Style="{StaticResource Label}"/><TextBox Name="cfg_PortScan_BlockMinutes" Width="70"/>
+                                        <TextBlock Text="min." Style="{StaticResource Label}"/>
+                                    </WrapPanel>
+                                    <CheckBox Name="cfg_PortScan_HoneypotEnabled" Content="Puertos trampa: bloquear al primer intento a estos puertos (que NO uses)"/>
+                                    <TextBox Name="cfg_PortScan_HoneypotPorts" Width="350" HorizontalAlignment="Left"/>
+                                </StackPanel>
+                            </GroupBox>
+                            <GroupBox Header="Intrusiones (eventos críticos de seguridad)">
+                                <StackPanel>
+                                    <CheckBox Name="cfg_Intrusion_Enabled" Content="Activado"/>
+                                    <CheckBox Name="cfg_Intrusion_AlertRdpLogons" Content="Avisar de inicios de sesión RDP (aviso fuerte si la IP no está en excepciones)"/>
+                                    <WrapPanel>
+                                        <TextBlock Text="Máx. alertas por tipo y ciclo" Style="{StaticResource Label}"/><TextBox Name="cfg_Intrusion_MaxAlertsPerRule" Width="55"/>
+                                    </WrapPanel>
+                                    <TextBlock Text="Eventos vigilados:" Foreground="#9AA3BF" Margin="0,4,0,4"/>
+                                    <StackPanel Name="IntrusionEventsPanel"/>
+                                </StackPanel>
+                            </GroupBox>
+                            <GroupBox Header="Integridad (cambios no autorizados)">
+                                <StackPanel>
+                                    <CheckBox Name="cfg_Integrity_Enabled" Content="Activado"/>
+                                    <WrapPanel>
+                                        <TextBlock Text="Comprobar cada (min)" Style="{StaticResource Label}"/><TextBox Name="cfg_Integrity_IntervalMinutes" Width="55"/>
+                                    </WrapPanel>
+                                    <CheckBox Name="cfg_Integrity_AutoRemediateFirewall" Content="Reactivar automáticamente el Firewall si alguien lo apaga"/>
+                                    <CheckBox Name="cfg_Integrity_AutoRemediateDefender" Content="Reactivar automáticamente Defender en tiempo real"/>
+                                    <CheckBox Name="cfg_Integrity_IgnoreDynamicPorts" Content="Ignorar puertos dinámicos (49152+) en la vigilancia de puertos en escucha"/>
+                                </StackPanel>
+                            </GroupBox>
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+            </TabItem>
+
+            <!-- ================= EXCEPCIONES ================= -->
+            <TabItem Header="Excepciones">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top">
+                        <TextBlock Text="Excepciones (lista blanca)" Style="{StaticResource H1}"/>
+                        <TextBlock Style="{StaticResource Hint}" Text="Estas IPs / redes nunca se bloquean: ni por detección automática, ni por países, ni por listas de reputación. Añade aquí tu IP de administración ANTES de activar el geobloqueo."/>
+                        <WrapPanel>
+                            <TextBox Name="WlAddressBox" Width="230" ToolTip="IP, CIDR o rango"/>
+                            <TextBox Name="WlCommentBox" Width="300" ToolTip="Comentario (ej. Oficina central)"/>
+                            <Button Name="BtnWlAdd" Content="Añadir" Style="{StaticResource Primary}"/>
+                        </WrapPanel>
+                        <WrapPanel>
+                            <Button Name="BtnWlRdp" Content="Añadir mi(s) IP(s) de sesión RDP actual"/>
+                            <Button Name="BtnWlLocal" Content="Añadir redes locales"/>
+                            <Button Name="BtnWlRemove" Content="Quitar seleccionadas"/>
+                            <Button Name="BtnWlRebuild" Content="Reaplicar a países/listas"/>
+                        </WrapPanel>
+                    </StackPanel>
+                    <DataGrid Name="WhitelistGrid">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="IP / Red" Binding="{Binding Address}" Width="220"/>
+                            <DataGridTextColumn Header="Añadida" Binding="{Binding Added}" Width="140"/>
+                            <DataGridTextColumn Header="Comentario" Binding="{Binding Comment}" Width="*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+
+            <!-- ================= INTEGRIDAD ================= -->
+            <TabItem Header="Integridad">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top">
+                        <TextBlock Text="Integridad de la configuración" Style="{StaticResource H1}"/>
+                        <TextBlock Style="{StaticResource Hint}" Text="Compara el estado actual con una línea base: perfiles y reglas del Firewall, administradores, usuarios, servicios, tareas programadas, autoarranques, hosts, puertos en escucha, recursos compartidos, registro de seguridad (RDP, UAC, LSA, puertas traseras de accesibilidad), auditoría y exclusiones de Defender."/>
+                        <WrapPanel>
+                            <Button Name="BtnIntegrityCheck" Content="Comprobar ahora" Style="{StaticResource Primary}"/>
+                            <Button Name="BtnIntegrityBaseline" Content="Aceptar estado actual como línea base"/>
+                        </WrapPanel>
+                        <TextBlock Name="IntegrityInfo" Style="{StaticResource Hint}"/>
+                    </StackPanel>
+                    <DataGrid Name="IntegrityGrid">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Categoría" Binding="{Binding Category}" Width="140"/>
+                            <DataGridTextColumn Header="Cambio" Binding="{Binding Change}" Width="95"/>
+                            <DataGridTextColumn Header="Elemento" Binding="{Binding Item}" Width="230"/>
+                            <DataGridTextColumn Header="Detalle" Binding="{Binding Detail}" Width="*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+
+            <!-- ================= HARDENING ================= -->
+            <TabItem Header="Hardening">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top">
+                        <TextBlock Text="Endurecimiento del sistema" Style="{StaticResource H1}"/>
+                        <TextBlock Style="{StaticResource Hint}" Text="Marca los ajustes y pulsa Aplicar. Pasa el ratón por encima para ver la descripción. Los dos ajustes de auditoría y el log del Firewall son necesarios para que la detección funcione."/>
+                        <WrapPanel>
+                            <Button Name="BtnTweaksRecommended" Content="Marcar recomendados"/>
+                            <Button Name="BtnTweaksNone" Content="Desmarcar todo"/>
+                            <Button Name="BtnTweaksApply" Content="Aplicar seleccionados" Style="{StaticResource Primary}"/>
+                            <Button Name="BtnTweaksUndo" Content="Deshacer seleccionados"/>
+                            <Button Name="BtnTweaksStatus" Content="Comprobar estado"/>
+                        </WrapPanel>
+                    </StackPanel>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Name="TweaksPanel"/>
+                    </ScrollViewer>
+                </DockPanel>
+            </TabItem>
+
+            <!-- ================= REGISTRO ================= -->
+            <TabItem Header="Registro">
+                <DockPanel>
+                    <WrapPanel DockPanel.Dock="Top">
+                        <Button Name="BtnLogRefresh" Content="Actualizar"/>
+                        <Button Name="BtnLogOpen" Content="Abrir carpeta de datos"/>
+                        <Button Name="BtnEventViewer" Content="Abrir Visor de eventos"/>
+                    </WrapPanel>
+                    <TextBox Name="LogText" IsReadOnly="True" FontFamily="Consolas" FontSize="12" TextWrapping="NoWrap"
+                             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Margin="0"/>
+                </DockPanel>
+            </TabItem>
+
+            <!-- ================= AJUSTES ================= -->
+            <TabItem Header="Ajustes">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <GroupBox Header="Notificaciones">
+                            <StackPanel>
+                                <WrapPanel>
+                                    <TextBlock Text="Tipo" Style="{StaticResource Label}"/>
+                                    <ComboBox Name="cfg_Notifications_WebhookType" Width="140">
+                                        <ComboBoxItem Content="Ninguno"/>
+                                        <ComboBoxItem Content="Discord"/>
+                                        <ComboBoxItem Content="Slack"/>
+                                        <ComboBoxItem Content="Teams"/>
+                                        <ComboBoxItem Content="Telegram"/>
+                                        <ComboBoxItem Content="Generico"/>
+                                    </ComboBox>
+                                    <TextBlock Text="Nivel mínimo" Style="{StaticResource Label}"/>
+                                    <ComboBox Name="cfg_Notifications_MinSeverity" Width="110">
+                                        <ComboBoxItem Content="Info"/>
+                                        <ComboBoxItem Content="Warning"/>
+                                        <ComboBoxItem Content="Critical"/>
+                                    </ComboBox>
+                                    <TextBlock Text="Máx. por minuto" Style="{StaticResource Label}"/>
+                                    <TextBox Name="cfg_Notifications_MaxPerMinute" Width="55"/>
+                                </WrapPanel>
+                                <WrapPanel>
+                                    <TextBlock Text="URL del webhook" Style="{StaticResource Label}"/>
+                                    <TextBox Name="cfg_Notifications_WebhookUrl" Width="560"/>
+                                </WrapPanel>
+                                <WrapPanel>
+                                    <TextBlock Text="Chat ID (solo Telegram)" Style="{StaticResource Label}"/>
+                                    <TextBox Name="cfg_Notifications_TelegramChatId" Width="200"/>
+                                    <Button Name="BtnTestWebhook" Content="Enviar prueba"/>
+                                </WrapPanel>
+                                <TextBlock Style="{StaticResource Hint}" Text="Telegram: usa como URL https://api.telegram.org/bot&lt;TOKEN&gt;/sendMessage. Las alertas también se escriben siempre en el Visor de eventos (Aplicación, origen SecUre)."/>
+                            </StackPanel>
+                        </GroupBox>
+                        <GroupBox Header="Motor y Firewall">
+                            <StackPanel>
+                                <CheckBox Name="cfg_Engine_Enabled" Content="Motor activo (si se desmarca, el motor sigue vivo pero no analiza)"/>
+                                <WrapPanel>
+                                    <TextBlock Text="Intervalo de análisis (segundos)" Style="{StaticResource Label}"/>
+                                    <TextBox Name="cfg_Engine_IntervalSeconds" Width="60"/>
+                                    <TextBlock Text="Actualizar países cada (horas)" Style="{StaticResource Label}"/>
+                                    <TextBox Name="cfg_Geo_RefreshHours" Width="60"/>
+                                </WrapPanel>
+                                <CheckBox Name="cfg_Firewall_ProtectPrivateRanges" Content="No bloquear nunca redes privadas (10/8, 172.16/12, 192.168/16, CGNAT, enlace local)"/>
+                                <CheckBox Name="cfg_Firewall_BlockOutbound" Content="Bloquear también el tráfico SALIENTE hacia las IPs bloqueadas"/>
+                                <WrapPanel>
+                                    <TextBlock Text="Direcciones por regla" Style="{StaticResource Label}"/>
+                                    <TextBox Name="cfg_Firewall_MaxAddressesPerRule" Width="70"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </GroupBox>
+                        <GroupBox Header="Copia de seguridad">
+                            <WrapPanel>
+                                <Button Name="BtnExportConfig" Content="Exportar configuración y listas..."/>
+                                <Button Name="BtnImportConfig" Content="Importar..."/>
+                            </WrapPanel>
+                        </GroupBox>
+                        <Button Name="BtnSaveSettings" Content="Guardar ajustes" Style="{StaticResource Primary}" HorizontalAlignment="Left"/>
+                        <TextBlock Name="VersionText" Style="{StaticResource Hint}" Margin="0,12,0,0"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</Window>

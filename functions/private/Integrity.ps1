@@ -1,0 +1,194 @@
+# ==========================================================================================
+#  Integridad: línea base de la configuración de seguridad y detección de cambios no autorizados
+# ==========================================================================================
+
+function Get-SULocalAdminMembers {
+    try {
+        return @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop | ForEach-Object { "$($_.Name)|$($_.ObjectClass)" })
+    } catch {
+        try {
+            $name = (New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')).Translate([Security.Principal.NTAccount]).Value.Split('\')[-1]
+            $group = [ADSI]"WinNT://$env:COMPUTERNAME/$name,group"
+            return @($group.psbase.Invoke('Members') | ForEach-Object { $_.GetType().InvokeMember('ADsPath', 'GetProperty', $null, $_, $null) -replace '^WinNT://', '' })
+        } catch { return @('ERROR: no se pudo leer el grupo Administradores') }
+    }
+}
+
+function Get-SUSystemSnapshot {
+    $cfg = Get-SUConfig
+    $cats = @($cfg.Integrity.Categories)
+    $s = [ordered]@{}
+    if ($cats -contains 'FirewallProfiles') {
+        $s.FirewallProfiles = @(Get-NetFirewallProfile -ErrorAction SilentlyContinue | ForEach-Object {
+                '{0}|Activo={1}|Entrada={2}|Salida={3}|LogBloqueados={4}' -f $_.Name, $_.Enabled, $_.DefaultInboundAction, $_.DefaultOutboundAction, $_.LogBlocked })
+    }
+    if ($cats -contains 'FirewallRules') {
+        $ports = @{}; $addrs = @{}
+        try { Get-NetFirewallPortFilter -All -ErrorAction Stop | ForEach-Object { $ports[$_.InstanceID] = "$($_.Protocol):$(($_.LocalPort) -join ',')" } } catch {}
+        try { Get-NetFirewallAddressFilter -All -ErrorAction Stop | ForEach-Object { $addrs[$_.InstanceID] = (($_.RemoteAddress) -join ',') } } catch {}
+        $s.FirewallRules = @(Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike 'SecUre-*' } | ForEach-Object {
+                $extra = ''
+                if ($_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' -and $_.Action -eq 'Allow') { $extra = "|Puertos=$($ports[$_.Name])|Remoto=$($addrs[$_.Name])" }
+                '{0}|{1}|{2}|{3}|Activa={4}{5}' -f $_.Name, $_.DisplayName, $_.Direction, $_.Action, $_.Enabled, $extra })
+    }
+    if ($cats -contains 'LocalAdmins') { $s.LocalAdmins = Get-SULocalAdminMembers }
+    if ($cats -contains 'LocalUsers') {
+        try { $s.LocalUsers = @(Get-LocalUser -ErrorAction Stop | ForEach-Object { '{0}|Activa={1}|SinCaducidad={2}' -f $_.Name, $_.Enabled, (-not $_.PasswordExpires) }) } catch { $s.LocalUsers = @() }
+    }
+    if ($cats -contains 'Services') {
+        $s.Services = @(Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | ForEach-Object { '{0}|{1}|{2}|{3}' -f $_.Name, $_.StartMode, $_.StartName, $_.PathName })
+    }
+    if ($cats -contains 'ScheduledTasks') {
+        $s.ScheduledTasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskPath -notlike '\Microsoft\*' } | ForEach-Object {
+                $acts = ($_.Actions | ForEach-Object { "$($_.Execute) $($_.Arguments)".Trim() }) -join ' ; '
+                $usr = if ($_.Principal) { $_.Principal.UserId } else { '' }
+                '{0}{1}|Deshabilitada={2}|Usuario={3}|{4}' -f $_.TaskPath, $_.TaskName, ([string]$_.State -eq 'Disabled'), $usr, $acts })
+    }
+    if ($cats -contains 'Autoruns') {
+        $list = @()
+        foreach ($k in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce',
+            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\RunOnce') {
+            $item = Get-ItemProperty -Path $k -ErrorAction SilentlyContinue
+            if ($item) { foreach ($p in $item.PSObject.Properties) { if ($p.Name -notlike 'PS*') { $list += "$k\$($p.Name)|$($p.Value)" } } }
+        }
+        $startup = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\StartUp'
+        $list += @(Get-ChildItem $startup -File -ErrorAction SilentlyContinue | ForEach-Object { "Inicio\$($_.Name)|$($_.Length)" })
+        $s.Autoruns = $list
+    }
+    if ($cats -contains 'HostsFile') {
+        $h = "$env:SystemRoot\System32\drivers\etc\hosts"
+        $s.HostsFile = @(if (Test-Path $h) { "hosts|SHA256=$((Get-FileHash $h -Algorithm SHA256).Hash)" })
+    }
+    if ($cats -contains 'ListeningPorts') {
+        $procs = @{}
+        Get-Process -ErrorAction SilentlyContinue | ForEach-Object { $procs[$_.Id] = $_.ProcessName }
+        $s.ListeningPorts = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
+                Where-Object { -not ($cfg.Integrity.IgnoreDynamicPorts -and $_.LocalPort -ge 49152) } |
+                ForEach-Object { 'TCP {0}|{1}' -f $_.LocalPort, $procs[[int]$_.OwningProcess] } | Select-Object -Unique)
+    }
+    if ($cats -contains 'Shares') {
+        try { $s.Shares = @(Get-SmbShare -ErrorAction Stop | ForEach-Object { '{0}|{1}' -f $_.Name, $_.Path }) } catch { $s.Shares = @() }
+    }
+    if ($cats -contains 'SecurityRegistry') {
+        $s.SecurityRegistry = @(foreach ($r in @($cfg.Integrity.Registry)) {
+                $v = '(no existe)'
+                try { $v = (Get-ItemProperty -Path $r.Path -Name $r.Name -ErrorAction Stop).($r.Name) } catch {}
+                "$($r.Path)\$($r.Name)=$v"
+            })
+    }
+    if ($cats -contains 'AuditPolicy') {
+        try {
+            $csv = @(auditpol.exe /get /category:* /r 2>$null | Where-Object { $_ -match ',' } | Select-Object -Skip 1)
+            $s.AuditPolicy = @($csv | ConvertFrom-Csv -Header 'Machine', 'Target', 'Subcategory', 'Guid', 'Inclusion', 'Exclusion' | ForEach-Object { '{0}|{1}={2}' -f $_.Guid, $_.Subcategory, $_.Inclusion })
+        } catch { $s.AuditPolicy = @() }
+    }
+    if ($cats -contains 'Defender') {
+        $d = @()
+        try {
+            $st = Get-MpComputerStatus -ErrorAction Stop
+            $d += "TiempoReal=$($st.RealTimeProtectionEnabled)"; $d += "Antivirus=$($st.AntivirusEnabled)"
+            $d += "Comportamiento=$($st.BehaviorMonitorEnabled)"; $d += "ProteccionManipulacion=$($st.IsTamperProtected)"
+            $pref = Get-MpPreference -ErrorAction Stop
+            foreach ($x in @($pref.ExclusionPath)) { if ($x) { $d += "ExclusionRuta=$x" } }
+            foreach ($x in @($pref.ExclusionProcess)) { if ($x) { $d += "ExclusionProceso=$x" } }
+            foreach ($x in @($pref.ExclusionExtension)) { if ($x) { $d += "ExclusionExtension=$x" } }
+            foreach ($x in @($pref.ExclusionIpAddress)) { if ($x) { $d += "ExclusionIP=$x" } }
+        } catch { $d += 'Defender=no disponible' }
+        $s.Defender = $d
+    }
+    foreach ($k in @($s.Keys)) { $s[$k] = @($s[$k] | Where-Object { $_ } | Sort-Object -Unique) }
+    return $s
+}
+
+function New-SUBaseline {
+    $snap = Get-SUSystemSnapshot
+    $obj = [ordered]@{ Created = (Get-SUNowText); Computer = $env:COMPUTERNAME; Categories = $snap }
+    Write-SUJson -Path (Get-SUPath 'Baseline') -Object $obj
+    Update-SUState @{ IntegrityDiffHash = ''; LastIntegrity = (Get-SUNowText) }
+    Write-SULog 'Línea base de integridad creada/actualizada.'
+    return $obj.Created
+}
+
+function Get-SUItemKey {
+    param([string]$Item)
+    $k = ($Item -split '\|')[0]
+    if ($k -match '^(.+?)=') { $k = $Matches[1] }
+    return $k
+}
+
+function Compare-SUBaseline {
+    # Devuelve la lista de diferencias entre la línea base y el estado actual
+    $base = Read-SUJson -Path (Get-SUPath 'Baseline')
+    if (-not $base) { return $null }
+    $cur = Get-SUSystemSnapshot
+    $diffs = New-Object System.Collections.Generic.List[object]
+    foreach ($cat in $cur.Keys) {
+        $prop = $base.Categories.PSObject.Properties[$cat]
+        if (-not $prop) { continue }
+        $old = @($prop.Value | Where-Object { $_ })
+        $new = @($cur[$cat])
+        $oldSet = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList (, [string[]]$old)
+        $newSet = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList (, [string[]]$new)
+        $removed = @($old | Where-Object { -not $newSet.Contains($_) })
+        $added = @($new | Where-Object { -not $oldSet.Contains($_) })
+        $addedByKey = @{}
+        foreach ($a in $added) { $addedByKey[(Get-SUItemKey $a)] = $a }
+        foreach ($r in $removed) {
+            $k = Get-SUItemKey $r
+            if ($addedByKey.ContainsKey($k)) {
+                $diffs.Add([pscustomobject]@{ Category = $cat; Change = 'Modificado'; Item = $k; Detail = "ANTES: $r  ->  AHORA: $($addedByKey[$k])" })
+                $addedByKey.Remove($k)
+            } else {
+                $diffs.Add([pscustomobject]@{ Category = $cat; Change = 'Eliminado'; Item = $k; Detail = $r })
+            }
+        }
+        foreach ($k in $addedByKey.Keys) { $diffs.Add([pscustomobject]@{ Category = $cat; Change = 'Agregado'; Item = $k; Detail = $addedByKey[$k] }) }
+    }
+    return , $diffs.ToArray()
+}
+
+function Invoke-SUIntegrityCheck {
+    param([switch]$Force)
+    $cfg = Get-SUConfig
+    if (-not $cfg.Integrity.Enabled -and -not $Force) { return @() }
+    if (-not (Test-Path (Get-SUPath 'Baseline'))) { New-SUBaseline | Out-Null; return @() }
+    $diffs = Compare-SUBaseline
+    $state = @{ LastIntegrity = (Get-SUNowText) }
+    if (-not $diffs) { $diffs = @() }
+
+    # Auto-remediación de lo más crítico
+    if ($cfg.Integrity.AutoRemediateFirewall) {
+        $off = @(Get-NetFirewallProfile -ErrorAction SilentlyContinue | Where-Object { -not $_.Enabled })
+        if ($off.Count -gt 0) {
+            Set-NetFirewallProfile -Name ($off | ForEach-Object { $_.Name }) -Enabled True -ErrorAction SilentlyContinue
+            Send-SUAlert -Severity Critical -Category 'Integridad' -Title 'Firewall desactivado: reactivado automáticamente' -Message ("Perfiles: {0}" -f (($off | ForEach-Object { $_.Name }) -join ', '))
+        }
+    }
+    if ($cfg.Integrity.AutoRemediateDefender) {
+        try {
+            $st = Get-MpComputerStatus -ErrorAction Stop
+            if ($st.AntivirusEnabled -and -not $st.RealTimeProtectionEnabled) {
+                Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Stop
+                Send-SUAlert -Severity Critical -Category 'Integridad' -Title 'Defender en tiempo real desactivado: reactivado' -Message 'La protección en tiempo real estaba desactivada y se ha vuelto a activar.'
+            }
+        } catch {}
+    }
+
+    $hashSrc = ($diffs | ForEach-Object { "$($_.Category)|$($_.Change)|$($_.Detail)" }) -join "`n"
+    $hash = if ($hashSrc) { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($hashSrc))) } else { '' }
+    $prev = [string](Get-SUState).IntegrityDiffHash
+    if ($diffs.Count -gt 0 -and $hash -ne $prev) {
+        $critical = @('FirewallProfiles', 'LocalAdmins', 'Defender', 'AuditPolicy', 'SecurityRegistry', 'HostsFile')
+        $byCat = $diffs | Group-Object Category
+        foreach ($g in $byCat) {
+            $sev = if ($critical -contains $g.Name) { 'Critical' } else { 'Warning' }
+            $lines = @($g.Group | Select-Object -First 8 | ForEach-Object { "[$($_.Change)] $($_.Detail)" })
+            if ($g.Count -gt 8) { $lines += "... y $($g.Count - 8) cambios más" }
+            Send-SUAlert -Severity $sev -Category 'Integridad' -Title "Cambios detectados en $($g.Name) ($($g.Count))" -Message ($lines -join "`n")
+        }
+    }
+    $state.IntegrityDiffHash = $hash
+    $state.IntegrityDiffCount = $diffs.Count
+    Update-SUState $state
+    return , $diffs
+}

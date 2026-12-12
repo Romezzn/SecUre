@@ -1,0 +1,20 @@
+name: Compilar y comprobar
+
+on:
+  pull_request:
+  push:
+    branches-ignore: [main]
+  workflow_dispatch:
+
+jobs:
+  compile:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar secure.ps1 (valida sintaxis, JSON, XAML y ASCII)
+        shell: powershell
+        run: .\Compile.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: secure.ps1
+          path: secure.ps1

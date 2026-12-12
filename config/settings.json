@@ -1,0 +1,128 @@
+{
+  "Version": "1.0.0",
+  "Engine": {
+    "Enabled": true,
+    "IntervalSeconds": 30
+  },
+  "Firewall": {
+    "BlockOutbound": false,
+    "ProtectPrivateRanges": true,
+    "MaxAddressesPerRule": 1000
+  },
+  "BruteForce": {
+    "Enabled": true,
+    "Threshold": 10,
+    "WindowMinutes": 10,
+    "BlockMinutes": 1440,
+    "PermanentAfter": 3,
+    "Sources": [
+      { "Name": "Windows / RDP / SMB (4625)", "Enabled": true, "LogName": "Security", "Id": [4625], "Field": "IpAddress", "UserField": "TargetUserName" },
+      { "Name": "Kerberos en DC (4771)", "Enabled": true, "LogName": "Security", "Id": [4771], "Field": "IpAddress", "UserField": "TargetUserName" },
+      { "Name": "RDP con NLA (RdpCoreTS 140)", "Enabled": true, "LogName": "Microsoft-Windows-RemoteDesktopServices-RdpCoreTS/Operational", "Id": [140], "Pattern": "(?<ip>\\b\\d{1,3}(?:\\.\\d{1,3}){3}\\b)" },
+      { "Name": "SQL Server (18456)", "Enabled": true, "LogName": "Application", "Id": [18456], "Pattern": "CLIENT:\\s*(?<ip>[0-9a-fA-F\\.:]+)\\]" },
+      { "Name": "OpenSSH Server", "Enabled": true, "LogName": "OpenSSH/Operational", "Id": [4], "Filter": "Failed password|Invalid user|authentication failure", "Pattern": "from (?<ip>[0-9a-fA-F\\.:]+) port" }
+    ]
+  },
+  "DDoS": {
+    "Enabled": true,
+    "MaxConnectionsPerIp": 150,
+    "MaxSynPerIp": 30,
+    "SynFloodThreshold": 500,
+    "Ports": [],
+    "BlockMinutes": 60
+  },
+  "PortScan": {
+    "Enabled": true,
+    "DistinctPorts": 15,
+    "WindowMinutes": 5,
+    "BlockMinutes": 1440,
+    "HoneypotEnabled": false,
+    "HoneypotPorts": [23, 2323, 5900, 6379, 9200, 27017]
+  },
+  "Intrusion": {
+    "Enabled": true,
+    "AlertRdpLogons": true,
+    "MaxAlertsPerRule": 10,
+    "Events": [
+      { "Name": "Registro de auditoria borrado", "Enabled": true, "LogName": "Security", "Id": [1102], "Severity": "Critical", "Fields": ["SubjectUserName"] },
+      { "Name": "Politica de auditoria modificada", "Enabled": true, "LogName": "Security", "Id": [4719], "Severity": "Critical", "Fields": ["SubjectUserName", "SubcategoryGuid", "AuditPolicyChanges"] },
+      { "Name": "Cuenta de usuario creada", "Enabled": true, "LogName": "Security", "Id": [4720], "Severity": "Warning", "Fields": ["TargetUserName", "SubjectUserName"] },
+      { "Name": "Contrasena restablecida por otro usuario", "Enabled": true, "LogName": "Security", "Id": [4724], "Severity": "Warning", "Fields": ["TargetUserName", "SubjectUserName"] },
+      { "Name": "Miembro agregado a grupo de seguridad", "Enabled": true, "LogName": "Security", "Id": [4728, 4732, 4756], "Severity": "Warning", "Fields": ["MemberName", "MemberSid", "TargetUserName", "SubjectUserName"] },
+      { "Name": "Cuenta bloqueada por intentos fallidos", "Enabled": true, "LogName": "Security", "Id": [4740], "Severity": "Warning", "Fields": ["TargetUserName", "TargetDomainName"] },
+      { "Name": "Tarea programada creada", "Enabled": true, "LogName": "Security", "Id": [4698], "Severity": "Warning", "Fields": ["TaskName", "SubjectUserName"] },
+      { "Name": "Servicio nuevo instalado", "Enabled": true, "LogName": "System", "Id": [7045], "Severity": "Warning", "Fields": ["ServiceName", "ImagePath", "AccountName"] },
+      { "Name": "Inicio de sesion RDP correcto", "Enabled": true, "Type": "RdpLogon", "LogName": "Security", "Id": [4624], "Match": "LogonType['\"]>10<", "Severity": "Info", "Fields": ["TargetUserName", "IpAddress"] },
+      { "Name": "Cambio de perfil del Firewall", "Enabled": true, "LogName": "Microsoft-Windows-Windows Firewall With Advanced Security/Firewall", "Id": [2003, 2082], "Severity": "Critical", "Fields": [] },
+      { "Name": "Regla de Firewall agregada/modificada/eliminada", "Enabled": true, "LogName": "Microsoft-Windows-Windows Firewall With Advanced Security/Firewall", "Id": [2004, 2005, 2006, 2033, 2052, 2097, 2099], "Exclude": "SecUre-", "Severity": "Info", "Fields": ["RuleName", "ModifyingApplication", "ModifyingUser"] },
+      { "Name": "Defender: amenaza detectada", "Enabled": true, "LogName": "Microsoft-Windows-Windows Defender/Operational", "Id": [1116, 1117], "Severity": "Critical", "Fields": ["Threat Name", "Path", "Action Name"] },
+      { "Name": "Defender: proteccion en tiempo real desactivada", "Enabled": true, "LogName": "Microsoft-Windows-Windows Defender/Operational", "Id": [5001], "Severity": "Critical", "Fields": [] },
+      { "Name": "Defender: configuracion modificada", "Enabled": true, "LogName": "Microsoft-Windows-Windows Defender/Operational", "Id": [5007], "Severity": "Info", "Fields": ["Old Value", "New Value"] },
+      { "Name": "PowerShell sospechoso (ScriptBlock)", "Enabled": false, "LogName": "Microsoft-Windows-PowerShell/Operational", "Id": [4104], "Match": "(?i)(mimi[k]atz|download[s]tring\\(|frombase64[s]tring\\(|amsi[u]tils|invoke-shell[c]ode|net\\.web[c]lient)", "Exclude": "SecUre", "Severity": "Warning", "Fields": ["Path"] }
+    ]
+  },
+  "Integrity": {
+    "Enabled": true,
+    "IntervalMinutes": 15,
+    "AutoRemediateFirewall": true,
+    "AutoRemediateDefender": true,
+    "IgnoreDynamicPorts": true,
+    "Categories": ["FirewallProfiles", "FirewallRules", "LocalAdmins", "LocalUsers", "Services", "ScheduledTasks", "Autoruns", "HostsFile", "ListeningPorts", "Shares", "SecurityRegistry", "AuditPolicy", "Defender"],
+    "Registry": [
+      { "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server", "Name": "fDenyTSConnections" },
+      { "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp", "Name": "PortNumber" },
+      { "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp", "Name": "UserAuthentication" },
+      { "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp", "Name": "SecurityLayer" },
+      { "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", "Name": "EnableLUA" },
+      { "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", "Name": "ConsentPromptBehaviorAdmin" },
+      { "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", "Name": "LocalAccountTokenFilterPolicy" },
+      { "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa", "Name": "RunAsPPL" },
+      { "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa", "Name": "LmCompatibilityLevel" },
+      { "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa", "Name": "RestrictAnonymous" },
+      { "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa", "Name": "DisableRestrictedAdmin" },
+      { "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\WDigest", "Name": "UseLogonCredential" },
+      { "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters", "Name": "SMB1" },
+      { "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters", "Name": "RequireSecuritySignature" },
+      { "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows Defender", "Name": "DisableAntiSpyware" },
+      { "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows Defender\\Real-Time Protection", "Name": "DisableRealtimeMonitoring" },
+      { "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon", "Name": "Shell" },
+      { "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon", "Name": "Userinit" },
+      { "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\sethc.exe", "Name": "Debugger" },
+      { "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\utilman.exe", "Name": "Debugger" },
+      { "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\osk.exe", "Name": "Debugger" },
+      { "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\Magnify.exe", "Name": "Debugger" },
+      { "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\Narrator.exe", "Name": "Debugger" },
+      { "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\DisplaySwitch.exe", "Name": "Debugger" }
+    ]
+  },
+  "Geo": {
+    "Enabled": false,
+    "Countries": [],
+    "IncludeIPv6": false,
+    "RefreshHours": 24,
+    "SourceUrlV4": "https://www.ipdeny.com/ipblocks/data/aggregated/{0}-aggregated.zone",
+    "SourceUrlV6": "https://www.ipdeny.com/ipv6/ipaddresses/aggregated/{0}-aggregated.zone"
+  },
+  "Feeds": {
+    "Enabled": false,
+    "RefreshHours": 12,
+    "Lists": [
+      { "Name": "FireHOL-Level1", "Enabled": false, "Url": "https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_level1.netset", "Description": "Redes de ataque conocidas (FireHOL nivel 1). Conservadora." },
+      { "Name": "Spamhaus-DROP", "Enabled": false, "Url": "https://www.spamhaus.org/drop/drop_v4.json", "Description": "Redes secuestradas / controladas por delincuentes (Spamhaus DROP)." },
+      { "Name": "ET-Compromised", "Enabled": false, "Url": "https://rules.emergingthreats.net/blockrules/compromised-ips.txt", "Description": "Hosts comprometidos (Emerging Threats)." },
+      { "Name": "CINS-Army", "Enabled": false, "Url": "https://cinsscore.com/list/ci-badguys.txt", "Description": "IPs con mala reputacion (CINS Army)." },
+      { "Name": "Blocklist-de", "Enabled": false, "Url": "https://lists.blocklist.de/lists/all.txt", "Description": "Atacantes reportados en las ultimas 48h (blocklist.de). Lista grande." }
+    ]
+  },
+  "Notifications": {
+    "WebhookType": "Ninguno",
+    "WebhookUrl": "",
+    "TelegramChatId": "",
+    "MinSeverity": "Warning",
+    "MaxPerMinute": 20
+  },
+  "Logging": {
+    "MaxLogMB": 10,
+    "MaxEvents": 5000
+  }
+}

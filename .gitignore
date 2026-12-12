@@ -1,0 +1,3 @@
+# Archivo compilado: lo genera Compile.ps1 / GitHub Actions y se publica en Releases
+secure.ps1
+*.tmp

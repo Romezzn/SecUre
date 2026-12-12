@@ -1,0 +1,38 @@
+name: Publicar release
+
+# Igual que WinUtil: cada cambio en main compila secure.ps1 y lo publica como release.
+# El comando de instalacion siempre descarga .../releases/latest/download/secure.ps1
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'functions/**'
+      - 'config/**'
+      - 'scripts/**'
+      - 'xaml/**'
+      - 'Compile.ps1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compilar
+        shell: powershell
+        run: .\Compile.ps1
+
+      - name: Crear release
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $line = Select-String -Path secure.ps1 -Pattern "^\`$sync.Version\s*=\s*'([^']+)'" | Select-Object -First 1
+          $version = $line.Matches[0].Groups[1].Value
+          $tag = "v$version-r$env:GITHUB_RUN_NUMBER"
+          $notes = "Ejecutar en PowerShell como administrador: irm https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download/secure.ps1 | iex"
+          gh release create $tag secure.ps1 --title "SecUre $version (build $env:GITHUB_RUN_NUMBER)" --notes $notes --generate-notes --latest
