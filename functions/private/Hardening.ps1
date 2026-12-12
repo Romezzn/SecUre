@@ -44,7 +44,12 @@ function Invoke-SUTweak {
     if (-not $Undo) {
         $ok = Test-SUTweak -Tweak $tw
         if ($ok -eq $false) {
-            throw 'se ejecuto sin errores pero sigue sin aplicarse. Normalmente es porque una directiva de grupo (GPO) del dominio controla este ajuste y lo sobrescribe: revisalo con "gpresult /h informe.html".'
+            $msg = 'se ejecuto sin errores pero sigue sin aplicarse.'
+            if ($tw.Diagnose) {
+                try { $msg += "`n    " + ((@(& ([scriptblock]::Create($tw.Diagnose))) | ForEach-Object { [string]$_ }) -join "`n    ") } catch {}
+            }
+            $msg += "`n    Normalmente es porque una directiva de grupo (GPO) del dominio controla este ajuste y lo sobrescribe: revisalo con 'gpresult /h informe.html'."
+            throw $msg
         }
     }
 }

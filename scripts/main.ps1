@@ -347,7 +347,7 @@ $tweakRunner = {
         Invoke-SUTweaks -Keys $keys -Undo:$undo
     } -OnComplete {
         param($r, $e)
-        $errs = @($r | Where-Object { $_ })
+        $errs = @($r | ForEach-Object { $_ } | Where-Object { $_ } | ForEach-Object { [string]$_ })
         if ($errs.Count) { Show-SUMessage ("Algunos ajustes fallaron:`n" + ($errs -join "`n")) -Icon Warning } else { Set-SUStatus 'Ajustes aplicados. Algunos requieren reiniciar.' }
         Update-SUTweakStatus; Update-SUDashboard
     }

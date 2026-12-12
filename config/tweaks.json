@@ -55,6 +55,7 @@
     "Recommended": true,
     "InvokeScript": [ "Set-NetFirewallProfile -All -Enabled True" ],
     "UndoScript": [],
+    "Diagnose": "$g = @{}; try { Get-NetFirewallProfile -PolicyStore RSOP -ErrorAction Stop | ForEach-Object { $g[[string]$_.Name] = $_ } } catch {}; Get-NetFirewallProfile -PolicyStore ActiveStore | ForEach-Object { $x = $g[[string]$_.Name]; $gp = if ($x) { ' | GPO: activo={0} log={1}' -f $x.Enabled, $x.LogBlocked } else { '' }; 'Perfil {0}: activo={1} log bloqueados={2}{3}' -f $_.Name, $_.Enabled, $_.LogBlocked, $gp }",
     "Check": "@(Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object { [string]$_.Enabled -ne 'True' }).Count -eq 0"
   },
   "SU_FirewallLog": {
@@ -66,6 +67,7 @@
       "try { Set-NetFirewallProfile -All -LogBlocked True -LogMaxSizeKilobytes 32767 -LogFileName '%systemroot%\\system32\\LogFiles\\Firewall\\pfirewall.log' -ErrorAction Stop } catch { netsh advfirewall set allprofiles logging droppedconnections enable | Out-Null; netsh advfirewall set allprofiles logging maxfilesize 32767 | Out-Null; if ($LASTEXITCODE) { throw $_ } }"
     ],
     "UndoScript": [ "Set-NetFirewallProfile -All -LogBlocked False" ],
+    "Diagnose": "$g = @{}; try { Get-NetFirewallProfile -PolicyStore RSOP -ErrorAction Stop | ForEach-Object { $g[[string]$_.Name] = $_ } } catch {}; Get-NetFirewallProfile -PolicyStore ActiveStore | ForEach-Object { $x = $g[[string]$_.Name]; $gp = if ($x) { ' | GPO: activo={0} log={1}' -f $x.Enabled, $x.LogBlocked } else { '' }; 'Perfil {0}: activo={1} log bloqueados={2}{3}' -f $_.Name, $_.Enabled, $_.LogBlocked, $gp }",
     "Check": "@(Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object { [string]$_.LogBlocked -ne 'True' }).Count -eq 0"
   },
   "SU_ICMPRedirect": {
