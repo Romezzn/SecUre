@@ -80,7 +80,10 @@ function Get-SUFirewallLogPaths {
 }
 
 function Test-SUFirewallLoggingEnabled {
-    return (@(Get-NetFirewallProfile -ErrorAction SilentlyContinue | Where-Object { $_.LogBlocked -eq 'True' }).Count -gt 0)
+    # Configuración EFECTIVA (ActiveStore: incluye GPO y netsh), igual que la comprobación del ajuste de Hardening.
+    # Sin -PolicyStore se lee solo la configuración local guardada, que puede decir "NotConfigured" aunque el log esté activo.
+    try { $p = @(Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction Stop) } catch { $p = @(Get-NetFirewallProfile -ErrorAction SilentlyContinue) }
+    return (@($p | Where-Object { [string]$_.LogBlocked -eq 'True' }).Count -gt 0)
 }
 
 function Test-SURuleHealth {
