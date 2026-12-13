@@ -546,6 +546,7 @@
                             <DataGridTextColumn Header="Categoría" Binding="{Binding Category}" Width="140"/>
                             <DataGridTextColumn Header="Cambio" Binding="{Binding Change}" Width="95"/>
                             <DataGridTextColumn Header="Elemento" Binding="{Binding Item}" Width="230"/>
+                            <DataGridTextColumn Header="Posible autor" Binding="{Binding PossibleAuthor}" Width="170"/>
                             <DataGridTextColumn Header="Detalle" Binding="{Binding Detail}" Width="*"/>
                         </DataGrid.Columns>
                     </DataGrid>

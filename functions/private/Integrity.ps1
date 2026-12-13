@@ -208,11 +208,68 @@ function Compare-SUBaseline {
     return , $diffs.ToArray()
 }
 
+function Get-SUPossibleAuthors {
+    <#
+      Las instantáneas no dicen quién hizo un cambio: se buscan los eventos de Windows que sí lo registran
+      (cuentas, grupos, servicios, tareas, Firewall, auditoría, Defender, Sysmon) en el periodo del cambio.
+      Los que nombran el elemento cambiado van primero ("coincide"). Si ningún evento lo dice, se indican
+      las sesiones abiertas en ese periodo. Devuelve @{ Short; Text; Matched }.
+    #>
+    param([Parameter(Mandatory)][string]$Category, [string[]]$Items, [object[]]$Activity)
+    $ids = switch ($Category) {
+        'LocalAdmins'      { 4728, 4732, 4756, 4729, 4733, 4757 }
+        'LocalUsers'       { 4720, 4722, 4725, 4726, 4738, 4767, 4723, 4724, 4728, 4732, 4729, 4733 }
+        'Services'         { 7045, 7040, 13 }
+        'ScheduledTasks'   { 4698, 4699, 4700, 4701, 4702 }
+        'Autoruns'         { 12, 13, 14, 11, 4698, 4702, 7045 }
+        'FirewallProfiles' { 2003, 2082 }
+        'FirewallRules'    { 2004, 2005, 2006, 2033, 2097, 2099 }
+        'AuditPolicy'      { 4719 }
+        'SecurityRegistry' { 13, 14, 4719 }
+        'Defender'         { 5001, 5007, 5010, 5012 }
+        default            { @() }
+    }
+    $keys = @($Items | Where-Object { $_ } | ForEach-Object { ([string]$_ -split '[\\|]')[-1].Trim() } | Where-Object { $_.Length -ge 3 } | Select-Object -Unique)
+    $evRows = @(foreach ($r in @($Activity)) {
+            if ([string]$r.Data -notmatch 'Evento: (\d+) ' -or @($ids) -notcontains [int]$Matches[1]) { continue }
+            $hit = $false
+            foreach ($k in $keys) { if (([string]$r.Text).IndexOf($k, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or ([string]$r.Data).IndexOf($k, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $hit = $true; break } }
+            # Sysmon de archivos/registro solo cuenta si nombra el elemento (si no, es ruido)
+            if (-not $hit -and [int]$Matches[1] -in 11, 12, 13, 14) { continue }
+            $r | Add-Member -NotePropertyName Match -NotePropertyValue $hit -Force -PassThru
+        })
+    $evRows = @($evRows | Sort-Object @{ Expression = { $_.Match }; Descending = $true }, @{ Expression = { $_.Time }; Descending = $true })
+    $matched = @($evRows | Where-Object { $_.Match })
+    $userText = {
+        param($rows)
+        $c = [ordered]@{}
+        foreach ($r in $rows) { $u = if ($r.User) { [string]$r.User } else { 'desconocido' }; $c[$u] = [int]$c[$u] + 1 }
+        # Primero las personas y después las cuentas del sistema
+        @($c.Keys | Sort-Object { [int](Test-SUNoiseUser $_) } | ForEach-Object { $tag = if ((Test-SUNoiseUser $_) -and $_ -ne 'desconocido') { ', cuenta del sistema: Windows o un programa instalado' } else { '' }; "$_ ($($c[$_])$tag)" }) -join ', '
+    }
+    if ($evRows.Count) {
+        $lines = @($evRows | Select-Object -First 6 | ForEach-Object { "- $($_.TimeText) $(if ($_.Match) { '[coincide] ' })$($_.Text)" })
+        if ($evRows.Count -gt 6) { $lines += "- ... y $($evRows.Count - 6) evento(s) más en Actividad" }
+        $best = if ($matched.Count) { $matched } else { $evRows }
+        $short = & $userText $best
+        $intro = if ($matched.Count) { "Posibles autores (el evento nombra el elemento cambiado): $short" } else { "Posibles autores (cambios del mismo tipo en ese periodo): $short" }
+        return [pscustomobject]@{ Short = $(if ($matched.Count) { $short } else { "¿${short}?" }); Text = (@($intro) + $lines) -join "`n"; Matched = [bool]$matched.Count }
+    }
+    $sess = @(@($Activity) | Where-Object { [string]$_.Data -match 'Evento: (4624|4778) ' -and $_.User -and -not (Test-SUNoiseUser $_.User) } | Sort-Object Time -Descending)
+    if ($sess.Count) {
+        $users = @($sess | ForEach-Object { [string]$_.User } | Select-Object -Unique)
+        $lines = @($sess | Select-Object -First 5 | ForEach-Object { "- $($_.TimeText) $($_.Text)" })
+        return [pscustomobject]@{ Short = "¿$($users -join ', ')? (sesiones abiertas)"; Text = (@("Ningún evento registra quién lo hizo. Posibles autores: quien tenía sesión abierta en ese periodo: $($users -join ', ')") + $lines) -join "`n"; Matched = $false }
+    }
+    return [pscustomobject]@{ Short = 'desconocido'; Text = 'No hay eventos de ese periodo que indiquen quién lo hizo. Para que Windows lo registre, aplica el nivel de auditoría Recomendado (pestaña Hardening).'; Matched = $false }
+}
+
 function Invoke-SUIntegrityCheck {
     param([switch]$Force)
     $cfg = Get-SUConfig
     if (-not $cfg.Integrity.Enabled -and -not $Force) { return @() }
     if (-not (Test-Path (Get-SUPath 'Baseline'))) { New-SUBaseline | Out-Null; return @() }
+    $prevCheck = Get-SUStateDate 'LastIntegrity'
     $diffs = Compare-SUBaseline
     $state = @{ LastIntegrity = (Get-SUNowText) }
     if (-not $diffs) { $diffs = @() }
@@ -259,6 +316,23 @@ function Invoke-SUIntegrityCheck {
         } catch {}
     }
 
+    # Posibles autores: eventos de Windows desde la comprobación anterior (como mucho 24 h) hasta ahora
+    $authors = @{}
+    if ($diffs.Count) {
+        $now = Get-Date
+        $from = if ($prevCheck -eq [datetime]::MinValue -or ($now - $prevCheck).TotalHours -gt 24) { $now.AddHours(-24) } else { $prevCheck.AddMinutes(-2) }
+        $act = @()
+        try { $act = @(Get-SUActivity -Start $from -End $now -Types 'Accesos', 'Cuentas y grupos', 'Programas y servicios', 'Red y Firewall', 'Antivirus y malware', 'Cambios de seguridad' | ForEach-Object { $_ }) } catch {}
+        foreach ($g in ($diffs | Group-Object Category)) {
+            try { $authors[$g.Name] = Get-SUPossibleAuthors -Category $g.Name -Items @($g.Group | ForEach-Object { $_.Item }) -Activity $act } catch {}
+        }
+        foreach ($d in $diffs) {
+            $pa = $null
+            try { $pa = Get-SUPossibleAuthors -Category $d.Category -Items @($d.Item) -Activity $act } catch {}
+            $d | Add-Member -NotePropertyName PossibleAuthor -NotePropertyValue $(if ($pa) { $pa.Short } else { '' }) -Force
+        }
+    }
+
     $hashSrc = ($diffs | ForEach-Object { "$($_.Category)|$($_.Change)|$($_.Detail)" }) -join "`n"
     $hash = if ($hashSrc) { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($hashSrc))) } else { '' }
     $prev = [string](Get-SUState).IntegrityDiffHash
@@ -286,9 +360,9 @@ function Invoke-SUIntegrityCheck {
                 default { 'La configuración ya no coincide con la línea base aprobada.' }
             }
             Send-SUAlert -Severity $sev -Category 'Integridad' -Title "Cambios detectados en $($g.Name) ($($g.Count))" -Message ($lines -join "`n") `
-                -Summary (Get-SUShortText "$kinds en $($g.Name): $items") -Details ([ordered]@{
+                -Summary (Get-SUShortText "$kinds en $($g.Name): $items$(if ($authors[$g.Name] -and $authors[$g.Name].Short -ne 'desconocido') { " - autor: $($authors[$g.Name].Short)" })") -Details ([ordered]@{
                     Que           = "La configuración de $($g.Name) ha cambiado respecto a la línea base: $kinds."
-                    Quien         = 'Las instantáneas de configuración no registran el autor; busca en las alertas de Intrusión de la misma hora (eventos 4720, 4732, 7045, 4698...).'
+                    Quien         = $(if ($authors[$g.Name]) { $authors[$g.Name].Text } else { 'No se pudo averiguar: revisa la pestaña Actividad a la misma hora.' })
                     Donde         = "Servidor $env:COMPUTERNAME - categoría $($g.Name)"
                     Cuando        = "Detectado en la comprobación de $((Get-Date).ToString('dd/MM/yyyy HH:mm')) (línea base anterior como referencia)."
                     Como          = ($lines -join "`n")

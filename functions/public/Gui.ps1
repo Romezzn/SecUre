@@ -427,6 +427,20 @@ function Show-SUDetail {
         [void]$body.Children.Add($h); [void]$body.Children.Add($t)
         $copy += "$($r.Label): $($r.Text)"
     }
+    # Alertas con programas: resultado de VirusTotal de cada uno
+    if ($Prefix -eq 'Alert') {
+        $vt = ''
+        try { $vt = Get-SUAlertVtText -Alert $Item } catch {}
+        if ($vt) {
+            $h = New-Object System.Windows.Controls.TextBlock
+            $h.Text = 'VIRUSTOTAL'; $h.FontSize = 11; $h.FontWeight = 'SemiBold'; $h.Foreground = '#93C5FD'; $h.Margin = '0,8,0,2'
+            $t = New-Object System.Windows.Controls.TextBox
+            $t.Text = $vt; $t.IsReadOnly = $true; $t.TextWrapping = 'Wrap'; $t.BorderThickness = 0; $t.Background = 'Transparent'; $t.Padding = 0; $t.Margin = 0
+            if ($vt -match '¡Peligroso!') { $t.Foreground = '#F87171' }
+            [void]$body.Children.Add($h); [void]$body.Children.Add($t)
+            $copy += "VirusTotal: $vt"
+        }
+    }
     $sync["$($Prefix)DetailText"] = $copy -join "`r`n"
     $panel.Visibility = 'Visible'
 }
@@ -444,6 +458,32 @@ function New-SUMenuItem {
     $mi.Header = $Header; $mi.Tag = $Tag; $mi.IsEnabled = $Enabled
     if ($OnClick) { $mi.Add_Click($OnClick) }
     return $mi
+}
+
+function Invoke-SUAlertVtCheck {
+    # Botón derecho > Analizar en VirusTotal: comprueba los programas y muestra el resultado en el detalle de la alerta
+    param([string[]]$Paths)
+    $paths = @($Paths | Where-Object { $_ })
+    if (-not $paths.Count) { return }
+    $alert = $sync.AlertDetailItem
+    $title = if ($sync.AlertsGrid.SelectedItem) { "[$($sync.AlertsGrid.SelectedItem.Severity)] $($sync.AlertsGrid.SelectedItem.Title)" } else { [string]$alert.Title }
+    if ($alert) { Show-SUDetail -Prefix 'Alert' -Item $alert -Title $title }
+    $sync.VtCheckTarget = @{ Alert = $alert; Title = $title }
+    Invoke-SUBackground -BusyText "Analizando $($paths.Count) programa(s) en VirusTotal..." -ArgumentList (, $paths) -ScriptBlock {
+        param($paths)
+        Invoke-SUManualVtCheck -Paths $paths
+    } -OnComplete {
+        param($r, $e)
+        if ($e) { Show-SUMessage "No se pudo analizar en VirusTotal:`n$e" -Icon Warning; return }
+        $res = @($r | Where-Object { $_ -is [Collections.IDictionary] })[-1]
+        $txt = @(foreach ($k in $res.Keys) { "$(Split-Path $k -Leaf): $($res[$k])" }) -join ' | '
+        Set-SUStatus "VirusTotal: $txt"
+        $t = $sync.VtCheckTarget
+        # El detalle se rehace con el resultado (si sigue abierta la misma alerta)
+        $cur = $sync.AlertDetailItem
+        if ($t -and $t.Alert -and $cur -and [string]$cur.Time -eq [string]$t.Alert.Time -and [string]$cur.Title -eq [string]$t.Alert.Title) { Show-SUDetail -Prefix 'Alert' -Item $t.Alert -Title $t.Title }
+        Update-SUDashboard; Update-SUMalwareTab
+    }
 }
 
 function Update-SUAlertsMenu {
@@ -481,6 +521,25 @@ function Update-SUAlertsMenu {
                     Set-SUStatus "Proceso excluido: $($t.Path)"
                     Update-SUWhitelistGrid; Update-SUDashboard
                 }))
+    }
+    if ($procs.Count) {
+        [void]$menu.Items.Add((New-Object System.Windows.Controls.Separator))
+        $files = @($procs | Where-Object { Test-Path -LiteralPath $_ -ErrorAction SilentlyContinue })
+        foreach ($p in $procs) {
+            $leaf = Split-Path $p -Leaf
+            $exists = $files -contains $p
+            $hdr = if ($exists) { "Analizar en VirusTotal: $leaf" } else { "Analizar en VirusTotal: $leaf (el archivo ya no existe)" }
+            [void]$menu.Items.Add((New-SUMenuItem -Header $hdr -Enabled $exists -Tag @($p) -OnClick { param($s, $e) Invoke-SUAlertVtCheck -Paths $s.Tag }))
+        }
+        if ($files.Count -gt 1) {
+            [void]$menu.Items.Add((New-SUMenuItem -Header "Analizar en VirusTotal: los $($files.Count) programas" -Tag $files -OnClick { param($s, $e) Invoke-SUAlertVtCheck -Paths $s.Tag }))
+        }
+        foreach ($p in $procs) {
+            $e = Get-SUVtEntryForPath -Path $p
+            if ($e -and $e.Sha256) {
+                [void]$menu.Items.Add((New-SUMenuItem -Header "Abrir informe de $(Split-Path $p -Leaf) en virustotal.com" -Tag ([string]$e.Sha256) -OnClick { param($s, $e) Start-Process "https://www.virustotal.com/gui/file/$($s.Tag)" }))
+            }
+        }
     }
     [void]$menu.Items.Add((New-Object System.Windows.Controls.Separator))
     $hasIp = [bool]($a.PSObject.Properties['Ip'] -and $a.Ip)
