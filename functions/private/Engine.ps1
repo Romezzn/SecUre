@@ -29,6 +29,7 @@ function Install-SUEngine {
     Stop-ScheduledTask -TaskName 'SecUre Engine' -ErrorAction SilentlyContinue
     Start-ScheduledTask -TaskName 'SecUre Engine'
     Install-SUShortcuts
+    try { Set-SUTrayTask -Enabled ([bool](Get-SUConfig).Ui.StartAtLogon) } catch { Write-SULog "No se pudo crear la tarea de la bandeja: $($_.Exception.Message)" -Level Warning }
     Update-SUState @{ InstalledRelease = (Get-SUFileRelease -Path $bin) }
     Write-SULog "SecUre instalado en $bin (release $(Get-SUFileRelease -Path $bin)) y motor arrancado."
 }
@@ -41,6 +42,7 @@ function Uninstall-SUEngine {
         Where-Object { $_.CommandLine -like '*SecUre\bin\secure.ps1*-Engine*' } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     Remove-SUShortcuts
+    Set-SUTrayTask -Enabled $false
     if ($RemoveRules) { Remove-SUAllFirewallRules }
     if ($RemoveData) { Remove-Item -LiteralPath (Get-SUPath 'Root') -Recurse -Force -ErrorAction SilentlyContinue }
     Write-SULog 'Motor desinstalado.'

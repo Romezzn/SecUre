@@ -8,6 +8,7 @@
     Uso:
       irm <URL>/secure.ps1 | iex            -> abre la interfaz gráfica
       .\secure.ps1                          -> abre la interfaz gráfica
+      .\secure.ps1 -Tray                    -> arranca oculto en la bandeja del sistema (junto al reloj)
       .\secure.ps1 -Engine                  -> motor de vigilancia (lo usa la tarea programada)
       .\secure.ps1 -RunOnce                 -> ejecuta un ciclo de detección y sale
       .\secure.ps1 -Status                  -> muestra el estado en consola
@@ -19,6 +20,7 @@
 #>
 param (
     [switch]$Engine,
+    [switch]$Tray,
     [switch]$RunOnce,
     [switch]$Status,
     [string]$Block,

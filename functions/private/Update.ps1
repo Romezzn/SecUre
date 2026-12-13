@@ -153,9 +153,28 @@ function Remove-SUShortcuts {
 }
 
 function Start-SUInstalledGui {
-    # Abre la ventana desde el SecUre instalado (tras actualizar)
+    # Abre la ventana desde el SecUre instalado (tras actualizar); con -Tray arranca oculto en la bandeja
+    param([switch]$Tray)
     $ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-    Start-Process -FilePath $ps -ArgumentList "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Get-SUEngineScriptPath)`""
+    $extra = if ($Tray) { ' -Tray' } else { '' }
+    Start-Process -FilePath $ps -ArgumentList "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Get-SUEngineScriptPath)`"$extra"
+}
+
+function Set-SUTrayTask {
+    <#
+      Tarea "SecUre Bandeja": al iniciar sesión un administrador, SecUre arranca oculto en la bandeja del sistema
+      (con permisos elevados, sin pedir confirmación de UAC en cada inicio de sesión).
+    #>
+    param([bool]$Enabled)
+    if (-not $Enabled) { Unregister-ScheduledTask -TaskName 'SecUre Bandeja' -Confirm:$false -ErrorAction SilentlyContinue; return }
+    $ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    $bin = Get-SUEngineScriptPath
+    $admins = (New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')).Translate([Security.Principal.NTAccount]).Value
+    $action = New-ScheduledTaskAction -Execute $ps -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$bin`" -Tray"
+    $principal = New-ScheduledTaskPrincipal -GroupId $admins -RunLevel Highest
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances Parallel
+    Register-ScheduledTask -TaskName 'SecUre Bandeja' -TaskPath '\' -Action $action -Trigger (New-ScheduledTaskTrigger -AtLogOn) -Principal $principal -Settings $settings `
+        -Description 'SecUre: icono en la bandeja del sistema con avisos de las alertas' -Force | Out-Null
 }
 
 function Get-SUUpdateInfo {

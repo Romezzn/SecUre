@@ -645,8 +645,9 @@ function Invoke-SUGuiUpdate {
     if (-not $Installed) {
         # SecUre no está instalado: se vuelve a abrir con "irm | iex", que siempre trae la última
         $ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+        Unlock-SUGuiInstance
         Start-Process -FilePath $ps -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"irm '$($sync.SourceUrl)' | iex`""
-        $sync.Form.Close()
+        Exit-SUGui
         return
     }
     Invoke-SUBackground -BusyText 'Actualizando SecUre...' -ScriptBlock {
@@ -656,8 +657,9 @@ function Invoke-SUGuiUpdate {
     } -OnComplete {
         param($r, $e)
         if ($e) { Show-SUMessage "No se pudo actualizar SecUre:`n$e" -Icon Error; return }
+        Unlock-SUGuiInstance
         Start-SUInstalledGui
-        $sync.Form.Close()
+        Exit-SUGui
     }
 }
 
@@ -698,5 +700,106 @@ function Update-SUUpdateInfo {
         $msg = "Hay una versión nueva de SecUre: $($u.Latest.Tag) (estás usando $runText).`n`n¿Actualizar ahora? La ventana se cerrará y se abrirá de nuevo con la versión nueva; el motor también se reinicia."
         if (Confirm-SU $msg 'SecUre - Actualización') { Invoke-SUGuiUpdate -Installed $installed }
         else { Update-SUState @{ UpdateDeclined = $u.Latest.Tag }; Set-SUStatus 'Actualización pospuesta: se puede hacer desde Panel > Buscar actualizaciones.' }
+    }
+}
+
+# ------------------------------- Bandeja del sistema --------------------------------------
+
+function Show-SUMainWindow {
+    if (-not $sync.Form) { return }
+    $sync.Form.Show()
+    if ($sync.Form.WindowState -eq 'Minimized') { $sync.Form.WindowState = 'Normal' }
+    [void]$sync.Form.Activate()
+    $sync.Form.Topmost = $true; $sync.Form.Topmost = $false
+    if ($sync.Rendered) { Update-SUDashboard }
+}
+
+function Exit-SUGui {
+    # Cierra SecUre del todo (el motor sigue protegiendo el servidor)
+    $sync.ReallyClose = $true
+    $sync.Form.Close()
+}
+
+function Unlock-SUGuiInstance {
+    # Libera "solo una ventana abierta" antes de abrir otra (al actualizar)
+    if ($sync.GuiMutex) { try { $sync.GuiMutex.ReleaseMutex() } catch {}; try { $sync.GuiMutex.Dispose() } catch {}; $sync.GuiMutex = $null }
+    if ($sync.ShowEvent) { try { $sync.ShowEvent.Dispose() } catch {}; $sync.ShowEvent = $null }
+}
+
+function Initialize-SUTray {
+    Add-Type -AssemblyName System.Drawing
+    $ni = New-Object System.Windows.Forms.NotifyIcon
+    $ni.Icon = [System.Drawing.SystemIcons]::Shield
+    $ni.Text = 'SecUre'
+    $menu = New-Object System.Windows.Forms.ContextMenuStrip
+    $open = $menu.Items.Add('Abrir SecUre'); $open.Font = New-Object System.Drawing.Font($open.Font, [System.Drawing.FontStyle]::Bold)
+    $open.Add_Click({ Show-SUMainWindow })
+    $scan = $menu.Items.Add('Ejecutar análisis ahora')
+    $scan.Add_Click({ Show-SUMainWindow; $sync.BtnRunCycle.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Button]::ClickEvent))) })
+    [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+    $quit = $menu.Items.Add('Salir (el motor sigue protegiendo)')
+    $quit.Add_Click({ Exit-SUGui })
+    $ni.ContextMenuStrip = $menu
+    $ni.Add_MouseClick({ param($s, $e) if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) { Show-SUMainWindow } })
+    $ni.Add_BalloonTipClicked({ Show-SUMainWindow })
+    $ni.Visible = $true
+    $sync.Tray = $ni
+
+    # Cada 20 s: avisos de alertas nuevas, estado del motor en el icono y si hay que pasar a una versión nueva
+    $sync.TrayTimer = New-Object System.Windows.Threading.DispatcherTimer
+    $sync.TrayTimer.Interval = [TimeSpan]::FromSeconds(20)
+    $sync.TrayTimer.Add_Tick({ Update-SUTray })
+    $sync.TrayTimer.Start()
+    # Otra copia de SecUre pidió mostrar esta ventana (se abre el acceso directo con SecUre ya en la bandeja)
+    $sync.ShowTimer = New-Object System.Windows.Threading.DispatcherTimer
+    $sync.ShowTimer.Interval = [TimeSpan]::FromMilliseconds(500)
+    $sync.ShowTimer.Add_Tick({ if ($sync.ShowEvent -and $sync.ShowEvent.WaitOne(0)) { Show-SUMainWindow } })
+    $sync.ShowTimer.Start()
+    Update-SUTray
+}
+
+function Update-SUTray {
+    Invoke-SURefresh -Name 'Tray' -Data {
+        [pscustomobject]@{
+            Alerts    = @(Get-SUAlerts -Last 40 | Where-Object { [string]$_.Severity -in 'Warning', 'Critical' })
+            Engine    = (Get-SUEngineStatus).Text
+            Installed = Get-SUFileRelease -Path (Get-SUEngineScriptPath)
+        }
+    } -Apply {
+        param($d)
+        if (-not $sync.Tray) { return }
+        $tip = "SecUre - Motor: $($d.Engine)"
+        $sync.Tray.Text = if ($tip.Length -gt 63) { $tip.Substring(0, 63) } else { $tip }
+        # Alertas nuevas desde la última vez (la primera vez solo se toma la referencia)
+        $latest = [string](@($d.Alerts | ForEach-Object { [string]$_.Time } | Sort-Object -Descending) | Select-Object -First 1)
+        if ($null -eq $sync.TraySeen) { $sync.TraySeen = $latest; $new = @() }
+        else { $new = @($d.Alerts | Where-Object { [string]$_.Time -gt $sync.TraySeen }) }
+        if ($latest -and $latest -gt [string]$sync.TraySeen) { $sync.TraySeen = $latest }
+        $cfg = Get-SUConfig
+        if ($new.Count -and $cfg.Ui.TrayNotifications -and -not ($sync.Form.IsVisible -and $sync.Form.IsActive)) {
+            $crit = @($new | Where-Object { [string]$_.Severity -eq 'Critical' })
+            $top = if ($crit.Count) { $crit[0] } else { $new[0] }
+            $title = if ($new.Count -gt 1) { "SecUre: $($new.Count) alertas nuevas" } else { "SecUre: $($top.Title)" }
+            $msg = [string]$top.Message
+            if ($new.Count -gt 1) { $msg = "$($top.Title): $msg" }
+            if ($msg.Length -gt 220) { $msg = $msg.Substring(0, 217) + '...' }
+            $icon = if ($crit.Count) { [System.Windows.Forms.ToolTipIcon]::Error } else { [System.Windows.Forms.ToolTipIcon]::Warning }
+            $sync.Tray.ShowBalloonTip(10000, $title, $msg, $icon)
+        }
+        # El motor instaló una versión nueva: si la ventana está oculta, se reabre sola con ella
+        if (-not $sync.Form.IsVisible -and (Get-SUReleaseNumber $sync.Release) -gt 0 -and (Get-SUReleaseNumber $d.Installed) -gt (Get-SUReleaseNumber $sync.Release)) {
+            Write-SULog "Ventana en la bandeja: pasando a la versión instalada $($d.Installed)."
+            Unlock-SUGuiInstance
+            Start-SUInstalledGui -Tray
+            Exit-SUGui
+        }
+    }
+}
+
+function Hide-SUToTray {
+    $sync.Form.Hide()
+    if (-not $sync.TrayHintShown -and $sync.Tray) {
+        $sync.TrayHintShown = $true
+        $sync.Tray.ShowBalloonTip(6000, 'SecUre sigue en segundo plano', 'Está aquí, junto al reloj. Clic para abrirlo; clic derecho > Salir para cerrarlo del todo. El motor protege el servidor aunque cierres SecUre.', [System.Windows.Forms.ToolTipIcon]::Info)
     }
 }

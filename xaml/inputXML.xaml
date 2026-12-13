@@ -735,6 +735,9 @@
                         <GroupBox Header="Motor y Firewall">
                             <StackPanel>
                                 <CheckBox Name="cfg_Engine_Enabled" Content="Motor activo (si se desmarca, el motor sigue vivo pero no analiza)"/>
+                                <CheckBox Name="cfg_Ui_CloseToTray" Content="Al cerrar con la X, seguir en segundo plano en la bandeja del sistema (junto al reloj)"/>
+                                <CheckBox Name="cfg_Ui_StartAtLogon" Content="Arrancar en la bandeja al iniciar sesión (necesita SecUre instalado)"/>
+                                <CheckBox Name="cfg_Ui_TrayNotifications" Content="Avisos emergentes de las alertas importantes mientras está en la bandeja"/>
                                 <CheckBox Name="cfg_Update_Auto" Content="Actualizar SecUre automáticamente (busca una versión nueva en GitHub cada pocas horas, la instala y reinicia el motor)"/>
                                 <WrapPanel>
                                     <TextBlock Text="Intervalo de análisis (segundos)" Style="{StaticResource Label}"/>

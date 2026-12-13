@@ -37,6 +37,17 @@ if ($sync.Mode -eq 'Cli') {
 # ------------------------------------ Interfaz -------------------------------------------
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms
 
+# Una sola ventana por sesión: si SecUre ya está abierto (o en la bandeja), se le pide que se muestre y se sale
+$created = $false
+$sync.GuiMutex = New-Object System.Threading.Mutex($true, 'Local\SecUreGui', [ref]$created)
+if (-not $created) {
+    try { [void]([System.Threading.EventWaitHandle]::OpenExisting('Local\SecUreGuiShow')).Set() } catch {}
+    $sync.GuiMutex.Dispose()
+    if (-not $Tray) { Write-Host 'SecUre ya está abierto: se muestra la ventana que había (mira también junto al reloj).' -ForegroundColor Yellow }
+    return
+}
+$sync.ShowEvent = New-Object System.Threading.EventWaitHandle($false, 'AutoReset', 'Local\SecUreGuiShow')
+
 $inputXML = $inputXML -replace 'mc:Ignorable="d"', '' -replace 'x:Class=".*?"', ''
 [xml]$xaml = $inputXML
 try {
@@ -384,7 +395,14 @@ $sync.BtnLogOpen.Add_Click({ Start-Process explorer.exe (Get-SUPath 'Root') })
 $sync.BtnEventViewer.Add_Click({ Start-Process eventvwr.msc })
 
 # ---------------------------------------- Ajustes ----------------------------------------
-$sync.BtnSaveSettings.Add_Click({ if (Save-SUUiConfig) { Show-SUMessage 'Ajustes guardados.' } })
+$sync.BtnSaveSettings.Add_Click({
+        if (-not (Save-SUUiConfig)) { return }
+        # Arranque en la bandeja al iniciar sesión: solo si SecUre está instalado en el equipo
+        if (Test-Path (Get-SUEngineScriptPath)) {
+            try { Set-SUTrayTask -Enabled ([bool](Get-SUConfig -NoCache).Ui.StartAtLogon) } catch { Show-SUMessage "No se pudo cambiar el arranque al iniciar sesión:`n$($_.Exception.Message)" -Icon Warning; return }
+        }
+        Show-SUMessage 'Ajustes guardados.'
+    })
 $sync.BtnTestWebhook.Add_Click({
         if (-not (Save-SUUiConfig)) { return }
         Invoke-SUBackground -BusyText 'Enviando prueba...' -ScriptBlock {
@@ -573,7 +591,7 @@ $sync.MainTabs.Add_SelectionChanged({
 
 $sync.RefreshTimer = New-Object System.Windows.Threading.DispatcherTimer
 $sync.RefreshTimer.Interval = [TimeSpan]::FromSeconds(10)
-$sync.RefreshTimer.Add_Tick({ if ($sync.BusyCount -eq 0 -and -not $sync.AlertsGrid.ContextMenu.IsOpen) { Update-SUDashboard } })
+$sync.RefreshTimer.Add_Tick({ if ($sync.Form.IsVisible -and $sync.BusyCount -eq 0 -and -not $sync.AlertsGrid.ContextMenu.IsOpen) { Update-SUDashboard } })
 
 # Cualquier error no previsto de la ventana: al registro y en una ventana con Copiar, sin cerrar SecUre
 $sync.Form.Dispatcher.Add_UnhandledException({
@@ -587,6 +605,8 @@ $sync.Form.Dispatcher.Add_UnhandledException({
     })
 
 $sync.Form.Add_ContentRendered({
+        if ($sync.Rendered) { return }
+        $sync.Rendered = $true
         Update-SUDashboard
         Update-SUBlocksGrid
         Update-SUWhitelistGrid
@@ -596,6 +616,22 @@ $sync.Form.Add_ContentRendered({
         $sync.RefreshTimer.Start()
         & $sync.DetectBlocksAction
     })
-$sync.Form.Add_Closing({ $sync.RefreshTimer.Stop(); if ($sync.Pool) { try { $sync.Pool.Close(); $sync.Pool.Dispose() } catch {} } })
+# La X oculta la ventana en la bandeja (SecUre sigue en segundo plano); "Salir" en el icono la cierra del todo
+$sync.Form.Add_Closing({
+        param($s, $e)
+        $toTray = $true
+        try { $toTray = [bool](Get-SUConfig).Ui.CloseToTray } catch {}
+        if (-not $sync.ReallyClose -and $toTray -and $sync.Tray) { $e.Cancel = $true; Hide-SUToTray; return }
+    })
+$sync.Form.Add_Closed({
+        foreach ($t in $sync.RefreshTimer, $sync.TrayTimer, $sync.ShowTimer) { if ($t) { $t.Stop() } }
+        if ($sync.Tray) { $sync.Tray.Visible = $false; $sync.Tray.Dispose(); $sync.Tray = $null }
+        if ($sync.Pool) { try { $sync.Pool.Close(); $sync.Pool.Dispose() } catch {} }
+        Unlock-SUGuiInstance
+        $sync.Form.Dispatcher.InvokeShutdown()
+    })
 
-[void]$sync.Form.ShowDialog()
+try { Initialize-SUTray } catch { Write-SULog "No se pudo crear el icono de la bandeja: $($_.Exception.Message)" -Level Warning }
+# Bucle de la ventana: sigue vivo aunque la ventana esté oculta en la bandeja
+if (-not $Tray -or -not $sync.Tray) { $sync.Form.Show() }
+[System.Windows.Threading.Dispatcher]::Run()

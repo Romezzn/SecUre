@@ -25,6 +25,11 @@
     "RequestsPerDay": 500,
     "CacheDays": 7
   },
+  "Ui": {
+    "CloseToTray": true,
+    "StartAtLogon": true,
+    "TrayNotifications": true
+  },
   "Update": {
     "Auto": true,
     "CheckHours": 6
