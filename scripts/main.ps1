@@ -67,7 +67,7 @@ $sync.VersionText.Text = "SecUre $($sync.Version)  |  Datos en $(Get-SUPath 'Roo
 
 # ---------------------------------------- Panel ------------------------------------------
 $sync.BtnInstallEngine.Add_Click({
-        Invoke-SUBackground -BusyText 'Instalando SecUre...' -ScriptBlock { Install-SUEngine; 'ok' } -OnComplete {
+        Invoke-SUBackground -BusyText 'Instalando SecUre...' -ScriptBlock { Invoke-SUWithBaselineDelta -Reason 'instalación de SecUre' -Action { Install-SUEngine }; 'ok' } -OnComplete {
             param($r, $e)
             if ($e) { Show-SUMessage "No se pudo instalar SecUre:`n$e" -Icon Error }
             else { Show-SUMessage "SecUre instalado en $(Get-SUEngineScriptPath).`n`n- Accesos directos 'SecUre' en el menú Inicio y en el escritorio.`n- Motor como tarea programada 'SecUre Engine' (SYSTEM): arranca con Windows y se relanza solo si se detiene.`n- Se actualiza solo desde GitHub (Ajustes > Actualizar SecUre automáticamente)." }
@@ -100,7 +100,7 @@ $sync.BtnRunCycle.Add_Click({
 $sync.BtnUninstallEngine.Add_Click({
         if (-not (Confirm-SU '¿Desinstalar el motor de SecUre?')) { return }
         $rules = Confirm-SU '¿Eliminar también TODAS las reglas de Firewall creadas por SecUre? (las listas y la configuración se conservan)'
-        Invoke-SUBackground -BusyText 'Desinstalando...' -ArgumentList @($rules) -ScriptBlock { param($r) Uninstall-SUEngine -RemoveRules:$r; 'ok' } -OnComplete { param($r, $e) Update-SUDashboard }
+        Invoke-SUBackground -BusyText 'Desinstalando...' -ArgumentList @($rules) -ScriptBlock { param($r) Invoke-SUWithBaselineDelta -Reason 'desinstalación de SecUre' -Action { Uninstall-SUEngine -RemoveRules:$r }; 'ok' } -OnComplete { param($r, $e) Update-SUDashboard }
     })
 $sync.BtnPanic.Add_Click({
         $msg = "EMERGENCIA: se detendrá el motor, se desactivarán geobloqueo y listas, y se eliminarán TODAS las reglas de Firewall de SecUre.`n`nÚsalo si te has quedado sin acceso o algo legítimo está bloqueado. La lista de IPs bloqueadas se conserva. ¿Continuar?"
@@ -330,7 +330,8 @@ $sync.BtnProcRemove.Add_Click({
 $sync.BtnIntegrityCheck.Add_Click({
         Invoke-SUBackground -BusyText 'Comparando con la línea base (puede tardar un poco)...' -ScriptBlock { Invoke-SUIntegrityCheck -Force } -OnComplete {
             param($r, $e)
-            $rows = @($r | Where-Object { $_ })
+            # Invoke-SUIntegrityCheck devuelve la lista como un solo objeto: hay que desplegarla
+            $rows = @($r | ForEach-Object { $_ } | Where-Object { $_ })
             $sync.IntegrityGrid.ItemsSource = $rows
             Set-SUStatus "Integridad: $($rows.Count) diferencia(s)."
             Update-SUIntegrityInfo
@@ -399,7 +400,7 @@ $sync.BtnSaveSettings.Add_Click({
         if (-not (Save-SUUiConfig)) { return }
         # Arranque en la bandeja al iniciar sesión: solo si SecUre está instalado en el equipo
         if (Test-Path (Get-SUEngineScriptPath)) {
-            try { Set-SUTrayTask -Enabled ([bool](Get-SUConfig -NoCache).Ui.StartAtLogon) } catch { Show-SUMessage "No se pudo cambiar el arranque al iniciar sesión:`n$($_.Exception.Message)" -Icon Warning; return }
+            try { $on = [bool](Get-SUConfig -NoCache).Ui.StartAtLogon; Invoke-SUWithBaselineDelta -Reason 'tarea de la bandeja de SecUre' -Action { Set-SUTrayTask -Enabled $on } } catch { Show-SUMessage "No se pudo cambiar el arranque al iniciar sesión:`n$($_.Exception.Message)" -Icon Warning; return }
         }
         Show-SUMessage 'Ajustes guardados.'
     })
