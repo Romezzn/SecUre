@@ -56,12 +56,14 @@ $sync.VersionText.Text = "SecUre $($sync.Version)  |  Datos en $(Get-SUPath 'Roo
 
 # ---------------------------------------- Panel ------------------------------------------
 $sync.BtnInstallEngine.Add_Click({
-        Invoke-SUBackground -BusyText 'Instalando el motor...' -ScriptBlock { Install-SUEngine; 'ok' } -OnComplete {
+        Invoke-SUBackground -BusyText 'Instalando SecUre...' -ScriptBlock { Install-SUEngine; 'ok' } -OnComplete {
             param($r, $e)
-            if (-not $e) { Show-SUMessage "Motor instalado como tarea programada 'SecUre Engine' (SYSTEM).`nArranca con Windows y se relanza solo si se detiene." }
-            Update-SUDashboard
+            if ($e) { Show-SUMessage "No se pudo instalar SecUre:`n$e" -Icon Error }
+            else { Show-SUMessage "SecUre instalado en $(Get-SUEngineScriptPath).`n`n- Accesos directos 'SecUre' en el menú Inicio y en el escritorio.`n- Motor como tarea programada 'SecUre Engine' (SYSTEM): arranca con Windows y se relanza solo si se detiene.`n- Se actualiza solo desde GitHub (Ajustes > Actualizar SecUre automáticamente)." }
+            Update-SUDashboard; Update-SUUpdateInfo
         }
     })
+$sync.BtnCheckUpdate.Add_Click({ Update-SUUpdateInfo -Interactive })
 $sync.BtnStartEngine.Add_Click({
         try {
             $st = Get-SUEngineStatus
@@ -332,23 +334,37 @@ $sync.BtnIntegrityBaseline.Add_Click({
 
 # --------------------------------------- Hardening ---------------------------------------
 $sync.BtnTweaksRecommended.Add_Click({
+        # Añade los recomendados a lo que ya hay marcado (no desmarca nada)
         $rec = @(Get-SUTweaks | Where-Object { $_.Recommended } | ForEach-Object { $_.Key })
-        foreach ($cb in (Get-SUTweakCheckBoxes)) { $cb.IsChecked = ($rec -contains [string]$cb.Tag) }
+        foreach ($cb in (Get-SUTweakCheckBoxes)) { if ($rec -contains [string]$cb.Tag) { $cb.IsChecked = $true } }
+        Save-SUTweakSelection
     })
-$sync.BtnTweaksNone.Add_Click({ foreach ($cb in (Get-SUTweakCheckBoxes)) { $cb.IsChecked = $false } })
+$sync.BtnTweaksNone.Add_Click({ foreach ($cb in (Get-SUTweakCheckBoxes)) { $cb.IsChecked = $false }; Save-SUTweakSelection })
+$sync.cfg_Hardening_Enforce.Add_Click({
+        try {
+            $cfg = Get-SUConfig -NoCache; $cfg.Hardening.Enforce = [bool]$sync.cfg_Hardening_Enforce.IsChecked; Save-SUConfig -Config $cfg
+            Set-SUStatus $(if ($cfg.Hardening.Enforce) { 'Los ajustes aplicados desde SecUre se mantendrán.' } else { 'Los ajustes ya no se vuelven a aplicar solos.' })
+            Update-SUTweakStatus
+        } catch { Show-SUMessage $_.Exception.Message -Icon Error }
+    })
 $tweakRunner = {
     param([bool]$undo)
     $keys = @(Get-SUTweakCheckBoxes | Where-Object { $_.IsChecked } | ForEach-Object { [string]$_.Tag })
     if ($keys.Count -eq 0) { Show-SUMessage 'Marca al menos un ajuste.'; return }
     $verb = if ($undo) { 'deshacer' } else { 'aplicar' }
     if (-not (Confirm-SU "¿$verb $($keys.Count) ajuste(s) de hardening?")) { return }
+    Save-SUTweakSelection
     Invoke-SUBackground -BusyText 'Aplicando ajustes...' -ArgumentList @($keys, $undo) -ScriptBlock {
         param($keys, $undo)
-        Invoke-SUTweaks -Keys $keys -Undo:$undo
+        Invoke-SUTweaks -Keys $keys -Undo:$undo -Remember
     } -OnComplete {
         param($r, $e)
-        $errs = @($r | ForEach-Object { $_ } | Where-Object { $_ } | ForEach-Object { [string]$_ })
-        if ($errs.Count) { Show-SUMessage ("Algunos ajustes fallaron:`n" + ($errs -join "`n")) -Icon Warning } else { Set-SUStatus 'Ajustes aplicados. Algunos requieren reiniciar.' }
+        if ($e) { Show-SUMessage "Error al aplicar los ajustes:`n$e" -Icon Error; Update-SUTweakStatus; return }
+        $res = @($r | Where-Object { $_ -and $_.PSObject.Properties['Errors'] })[-1]
+        $verb = if ($undo) { 'deshechos' } else { 'aplicados' }
+        $sum = "$(@($res.Done).Count) $verb, $(@($res.Skipped).Count) ya lo estaban (saltados), $(@($res.Errors).Count) con error."
+        if (@($res.Errors).Count) { Show-SUMessage ("$sum`n`nFallaron:`n" + (@($res.Errors) -join "`n`n")) -Title 'SecUre - Hardening' -Icon Warning }
+        else { Set-SUStatus "$sum Algunos requieren reiniciar." }
         Update-SUTweakStatus; Update-SUDashboard
     }
 }
@@ -359,6 +375,11 @@ $sync.BtnTweaksStatus.Add_Click({ Update-SUTweakStatus })
 
 # ---------------------------------------- Registro ---------------------------------------
 $sync.BtnLogRefresh.Add_Click({ Update-SULogView })
+$sync.LogErrorsOnly.Add_Click({ $sync.LogErrorsOnlyValue = [bool]$sync.LogErrorsOnly.IsChecked; Update-SULogView })
+$sync.BtnLogCopy.Add_Click({
+        $t = if ($sync.LogText.SelectionLength -gt 0) { $sync.LogText.SelectedText } else { $sync.LogText.Text }
+        if ($t) { [System.Windows.Clipboard]::SetText($t); Set-SUStatus $(if ($sync.LogText.SelectionLength -gt 0) { 'Selección copiada al portapapeles.' } else { 'Registro copiado al portapapeles.' }) }
+    })
 $sync.BtnLogOpen.Add_Click({ Start-Process explorer.exe (Get-SUPath 'Root') })
 $sync.BtnEventViewer.Add_Click({ Start-Process eventvwr.msc })
 
@@ -554,12 +575,24 @@ $sync.RefreshTimer = New-Object System.Windows.Threading.DispatcherTimer
 $sync.RefreshTimer.Interval = [TimeSpan]::FromSeconds(10)
 $sync.RefreshTimer.Add_Tick({ if ($sync.BusyCount -eq 0 -and -not $sync.AlertsGrid.ContextMenu.IsOpen) { Update-SUDashboard } })
 
+# Cualquier error no previsto de la ventana: al registro y en una ventana con Copiar, sin cerrar SecUre
+$sync.Form.Dispatcher.Add_UnhandledException({
+        param($s, $e)
+        $e.Handled = $true
+        $ex = $e.Exception
+        $txt = "$($ex.GetType().Name): $($ex.Message)"
+        if ($ex.InnerException) { $txt += "`n$($ex.InnerException.Message)" }
+        if ($ex.StackTrace) { $txt += "`n`n$($ex.StackTrace)" }
+        try { Show-SUMessage $txt -Title 'SecUre - Error inesperado' -Icon Error } catch {}
+    })
+
 $sync.Form.Add_ContentRendered({
         Update-SUDashboard
         Update-SUBlocksGrid
         Update-SUWhitelistGrid
         Update-SUIntegrityInfo
         Update-SUTweakStatus
+        Update-SUUpdateInfo -Startup
         $sync.RefreshTimer.Start()
         & $sync.DetectBlocksAction
     })

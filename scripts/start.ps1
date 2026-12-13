@@ -58,6 +58,8 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 # ---- Estado compartido (mismo patrón $sync que WinUtil) ----
 $sync = [Hashtable]::Synchronized(@{})
 $sync.Version    = '#{replaceme}'
+# Release de GitHub (la graba el flujo de publicación; en una compilación local queda sin poner)
+$sync.Release = '#{release}'
 $sync.ScriptPath = $PSCommandPath
 $sync.SourceUrl  = $SU_SourceUrl
 $sync.Mode       = if ($Engine) { 'Engine' } elseif ($RunOnce -or $Status -or $Block -or $Unblock -or $Allow) { 'Cli' } else { 'Gui' }

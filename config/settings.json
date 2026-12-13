@@ -14,7 +14,8 @@
     "ScanNewProcesses": true,
     "ScanPersistence": true,
     "PersistenceMinutes": 60,
-    "UploadUnknown": false,
+    "UploadUnknown": true,
+    "UploadOnlySuspicious": true,
     "MaxUploadMB": 32,
     "SkipMicrosoftSigned": true,
     "AlertDetections": 1,
@@ -23,6 +24,17 @@
     "RequestsPerMinute": 4,
     "RequestsPerDay": 500,
     "CacheDays": 7
+  },
+  "Update": {
+    "Auto": true,
+    "CheckHours": 6
+  },
+  "Hardening": {
+    "Enforce": true,
+    "EnforceMinutes": 30,
+    "Selected": [],
+    "SelectionSaved": false,
+    "Applied": []
   },
   "Sysmon": {
     "Alerts": true

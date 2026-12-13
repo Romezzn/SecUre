@@ -197,6 +197,8 @@ function Get-SUConfig {
     if (-not $NoCache -and $script:SUConfigCache -and $script:SUConfigStamp -eq $stamp) { return $script:SUConfigCache }
     $default = Get-SUEmbeddedConfig 'settings'
     $user = Read-SUJson -Path $path
+    # Migración: la subida a VirusTotal pasa a estar activada por defecto (solo archivos sospechosos)
+    if ($user -and $user.Malware -and -not $user.Malware.PSObject.Properties['UploadOnlySuspicious']) { $user.Malware.UploadUnknown = $true }
     $cfg = Merge-SUConfig -Default $default -User $user
     $script:SUConfigCache = $cfg
     $script:SUConfigStamp = $stamp

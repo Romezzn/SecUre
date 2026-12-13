@@ -28,7 +28,9 @@ function Install-SUEngine {
         -Description 'SecUre: motor de detección y bloqueo automático' -Force | Out-Null
     Stop-ScheduledTask -TaskName 'SecUre Engine' -ErrorAction SilentlyContinue
     Start-ScheduledTask -TaskName 'SecUre Engine'
-    Write-SULog "Motor instalado en $bin y arrancado."
+    Install-SUShortcuts
+    Update-SUState @{ InstalledRelease = (Get-SUFileRelease -Path $bin) }
+    Write-SULog "SecUre instalado en $bin (release $(Get-SUFileRelease -Path $bin)) y motor arrancado."
 }
 
 function Uninstall-SUEngine {
@@ -38,6 +40,7 @@ function Uninstall-SUEngine {
     Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
         Where-Object { $_.CommandLine -like '*SecUre\bin\secure.ps1*-Engine*' } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Remove-SUShortcuts
     if ($RemoveRules) { Remove-SUAllFirewallRules }
     if ($RemoveData) { Remove-Item -LiteralPath (Get-SUPath 'Root') -Recurse -Force -ErrorAction SilentlyContinue }
     Write-SULog 'Motor desinstalado.'
@@ -124,6 +127,7 @@ function Get-SUSlowTasks {
     if ($cfg.Integrity.Enabled -and (($now - $lastInt).TotalMinutes -ge [int]$cfg.Integrity.IntervalMinutes -or (Get-SUStateDate 'IntegrityRequested') -gt $lastInt)) { $due += 'Integridad' }
     $lastPer = Get-SUStateDate 'LastPersistenceScan'
     if (($now - $lastPer).TotalMinutes -ge [Math]::Max(5, [int]$cfg.Malware.PersistenceMinutes) -or (Get-SUStateDate 'PersistenceRequested') -gt $lastPer) { $due += 'Persistencia' }
+    if ($cfg.Hardening.Enforce -and @($cfg.Hardening.Applied | Where-Object { $_ }).Count -and ($now - (Get-SUStateDate 'LastHardeningCheck')).TotalMinutes -ge [Math]::Max(5, [int]$cfg.Hardening.EnforceMinutes)) { $due += 'Hardening' }
     if ($cfg.Geo.Enabled -and ($now - (Get-SUStateDate 'LastGeoUpdate')).TotalHours -ge [int]$cfg.Geo.RefreshHours) { $due += 'Geobloqueo' }
     if ($cfg.Feeds.Enabled -and ($now - (Get-SUStateDate 'LastFeedUpdate')).TotalHours -ge [int]$cfg.Feeds.RefreshHours) { $due += 'Listas' }
     if (($now - (Get-SUStateDate 'LastExternalSync')).TotalMinutes -ge [Math]::Max(5, [int]$cfg.Firewall.ExistingRulesMinutes)) { $due += 'Existentes' }
@@ -137,6 +141,7 @@ function Invoke-SUSlowTasks {
         switch ($t) {
             'Integridad' { $r.Integridad = @(Invoke-SUStep 'Integridad' { Invoke-SUIntegrityCheck } | Where-Object { $_ }).Count }
             'Geobloqueo' { Invoke-SUStep 'Geobloqueo' { Update-SUGeoRules } | Out-Null }
+            'Hardening' { $r.Hardening = Invoke-SUStep 'Mantener hardening' { Invoke-SUHardeningEnforce } }
             'Persistencia' { $r.Persistencia = Invoke-SUStep 'Ubicaciones de arranque' { Invoke-SUPersistenceScan } }
             'Listas' { Invoke-SUStep 'Listas de reputación' { Update-SUFeedRules } | Out-Null }
             'Existentes' {
@@ -226,6 +231,12 @@ function Start-SUEngine {
                 try { Invoke-SUEngineCycle | Out-Null } catch { Write-SULog "Error en el ciclo: $($_.Exception.Message)" -Level Error }
             } else {
                 Update-SUState @{ Heartbeat = (Get-SUNowText) }
+            }
+            # Actualización automática: si se instala una versión nueva, el motor se reinicia con ella
+            if (Invoke-SUStep 'Actualizaciones' { Invoke-SUAutoUpdate }) {
+                Write-SULog 'Reiniciando el motor con la versión nueva...'
+                Restart-SUEngineDeferred
+                break
             }
             $until = (Get-Date).AddSeconds([Math]::Max(10, [int]$cfg.Engine.IntervalSeconds))
             $rt = 0

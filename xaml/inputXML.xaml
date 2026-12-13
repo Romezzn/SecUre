@@ -189,7 +189,8 @@
                         <StackPanel>
                             <TextBlock Name="EngineDetail" Text="Estado del motor..." Margin="0,0,0,10"/>
                             <WrapPanel>
-                                <Button Name="BtnInstallEngine" Content="Instalar / actualizar motor" Style="{StaticResource Primary}"/>
+                                <Button Name="BtnInstallEngine" Content="Instalar / actualizar SecUre" Style="{StaticResource Primary}" ToolTip="Instala SecUre en el equipo (C:\ProgramData\SecUre), crea accesos directos en el menú Inicio y el escritorio, y arranca el motor"/>
+                                <Button Name="BtnCheckUpdate" Content="Buscar actualizaciones"/>
                                 <Button Name="BtnStartEngine" Content="Iniciar / reiniciar" ToolTip="Si el motor está colgado lo detiene y lo vuelve a arrancar"/>
                                 <Button Name="BtnStopEngine" Content="Detener"/>
                                 <Button Name="BtnRunCycle" Content="Ejecutar análisis ahora"/>
@@ -197,6 +198,7 @@
                                 <Button Name="BtnPanic" Content="EMERGENCIA: quitar todas las reglas" Style="{StaticResource Danger}"/>
                             </WrapPanel>
                             <TextBlock Name="PrereqText" Style="{StaticResource Hint}" Foreground="#FBBF24" Margin="0,4,0,0"/>
+                            <TextBlock Name="UpdateText" Style="{StaticResource Hint}" Margin="0,4,0,0"/>
                         </StackPanel>
                     </Border>
                     <DockPanel Grid.Row="2">
@@ -583,6 +585,7 @@
                                         <CheckBox Name="cfg_Malware_ScanPersistence" Content="Programas de arranque"/>
                                         <CheckBox Name="cfg_Malware_SkipMicrosoftSigned" Content="Saltar archivos firmados por Microsoft"/>
                                         <CheckBox Name="cfg_Malware_UploadUnknown" Content="Subir los desconocidos" ToolTip="Si VirusTotal no conoce el archivo, se sube para analizarlo. Lo que se sube queda disponible para la comunidad de seguridad: no lo actives si tus programas contienen datos privados."/>
+                                        <CheckBox Name="cfg_Malware_UploadOnlySuspicious" Content="Subir solo los sospechosos (sin firma o en carpetas de usuario)"/>
                                     </WrapPanel>
                                     <WrapPanel>
                                         <TextBlock Text="Avisar si lo detectan" Style="{StaticResource Label}"/><TextBox Name="cfg_Malware_AlertDetections" Width="40"/>
@@ -661,7 +664,7 @@
                                 <TextBlock Name="AuditLevelText" Style="{StaticResource Hint}"/>
                             </StackPanel>
                         </Border>
-                        <TextBlock Style="{StaticResource Hint}" Text="Marca los ajustes y pulsa Aplicar. Pasa el ratón por encima para ver la descripción. Los dos ajustes de auditoría y el log del Firewall son necesarios para que la detección funcione (el nivel de auditoría Recomendado ya incluye los dos)."/>
+                        <TextBlock Style="{StaticResource Hint}" Text="Marca los ajustes y pulsa Aplicar (la selección se guarda; los que ya están aplicados se saltan). Pasa el ratón por encima para ver la descripción. Los dos ajustes de auditoría y el log del Firewall son necesarios para que la detección funcione (el nivel de auditoría Recomendado ya incluye los dos)."/>
                         <WrapPanel>
                             <Button Name="BtnTweaksRecommended" Content="Marcar recomendados"/>
                             <Button Name="BtnTweaksNone" Content="Desmarcar todo"/>
@@ -669,6 +672,7 @@
                             <Button Name="BtnTweaksUndo" Content="Deshacer seleccionados"/>
                             <Button Name="BtnTweaksStatus" Content="Comprobar estado"/>
                         </WrapPanel>
+                        <CheckBox Name="cfg_Hardening_Enforce" Margin="0,6,0,0" Content="Mantener aplicados: si alguien deshace un ajuste aplicado desde SecUre, se vuelve a aplicar y se avisa (cada 30 min)"/>
                     </StackPanel>
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <StackPanel Name="TweaksPanel"/>
@@ -683,6 +687,8 @@
                         <Button Name="BtnLogRefresh" Content="Actualizar"/>
                         <Button Name="BtnLogOpen" Content="Abrir carpeta de datos"/>
                         <Button Name="BtnEventViewer" Content="Abrir Visor de eventos"/>
+                        <Button Name="BtnLogCopy" Content="Copiar"/>
+                        <CheckBox Name="LogErrorsOnly" Content="Solo errores y avisos" VerticalAlignment="Center" Margin="8,0,0,0"/>
                     </WrapPanel>
                     <TextBox Name="LogText" IsReadOnly="True" FontFamily="Consolas" FontSize="12" TextWrapping="NoWrap"
                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Margin="0"/>
@@ -729,6 +735,7 @@
                         <GroupBox Header="Motor y Firewall">
                             <StackPanel>
                                 <CheckBox Name="cfg_Engine_Enabled" Content="Motor activo (si se desmarca, el motor sigue vivo pero no analiza)"/>
+                                <CheckBox Name="cfg_Update_Auto" Content="Actualizar SecUre automáticamente (busca una versión nueva en GitHub cada pocas horas, la instala y reinicia el motor)"/>
                                 <WrapPanel>
                                     <TextBlock Text="Intervalo de análisis (segundos)" Style="{StaticResource Label}"/>
                                     <TextBox Name="cfg_Engine_IntervalSeconds" Width="60"/>

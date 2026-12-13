@@ -34,5 +34,9 @@ jobs:
           $line = Select-String -Path secure.ps1 -Pattern "^\`$sync.Version\s*=\s*'([^']+)'" | Select-Object -First 1
           $version = $line.Matches[0].Groups[1].Value
           $tag = "v$version-r$env:GITHUB_RUN_NUMBER"
+          # La release va dentro del script: con ella SecUre sabe si hay una version mas nueva
+          $code = [IO.File]::ReadAllText("$PWD\secure.ps1")
+          if (-not $code.Contains("`$sync.Release = '#{release}'")) { throw 'Falta el marcador de la release' }
+          [IO.File]::WriteAllText("$PWD\secure.ps1", $code.Replace("`$sync.Release = '#{release}'", "`$sync.Release = '$tag'"), (New-Object Text.UTF8Encoding($false)))
           $notes = "Ejecutar en PowerShell como administrador: irm https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download/secure.ps1 | iex"
           gh release create $tag secure.ps1 --title "SecUre $version (build $env:GITHUB_RUN_NUMBER)" --notes $notes --generate-notes --latest

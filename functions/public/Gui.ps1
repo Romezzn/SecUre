@@ -15,8 +15,56 @@ function Set-SUBusy {
     if ($Text) { Set-SUStatus $Text }
 }
 
+function Write-SUUiError {
+    # Errores de la ventana al registro (sin repetir el mismo mensaje dos veces seguidas)
+    param([string]$Text, [string]$Level = 'Error')
+    if (-not $Text) { return }
+    $key = "$Level|$Text"
+    if ($sync.LastUiError -eq $key -and $sync.LastUiErrorAt -and ((Get-Date) - $sync.LastUiErrorAt).TotalSeconds -lt 10) { return }
+    $sync.LastUiError = $key; $sync.LastUiErrorAt = Get-Date
+    Write-SULog "Ventana: $($Text -replace '\r?\n', ' | ')" -Level $Level
+}
+
+function Show-SUErrorWindow {
+    # Ventana de error/aviso con el texto seleccionable y un botón Copiar (para poder pegarlo donde haga falta)
+    param([string]$Text, [string]$Title = 'SecUre', [string]$Icon = 'Error')
+    $w = New-Object System.Windows.Window
+    $w.Title = $Title; $w.Width = 640; $w.SizeToContent = 'Height'; $w.MaxHeight = 560
+    $w.WindowStartupLocation = if ($sync.Form -and $sync.Form.IsVisible) { 'CenterOwner' } else { 'CenterScreen' }
+    if ($sync.Form -and $sync.Form.IsVisible) { $w.Owner = $sync.Form }
+    $w.Background = '#161925'; $w.Foreground = '#E6E8EF'; $w.ResizeMode = 'CanResizeWithGrip'
+    $dp = New-Object System.Windows.Controls.DockPanel; $dp.Margin = '16'
+    $head = New-Object System.Windows.Controls.TextBlock
+    $head.Text = if ($Icon -eq 'Error') { 'Se ha producido un error' } else { 'Aviso' }
+    $head.FontSize = 16; $head.FontWeight = 'SemiBold'; $head.Margin = '0,0,0,8'
+    $head.Foreground = if ($Icon -eq 'Error') { '#F87171' } else { '#FBBF24' }
+    [System.Windows.Controls.DockPanel]::SetDock($head, 'Top'); [void]$dp.Children.Add($head)
+    $bar = New-Object System.Windows.Controls.StackPanel; $bar.Orientation = 'Horizontal'; $bar.HorizontalAlignment = 'Right'; $bar.Margin = '0,10,0,0'
+    $hint = New-Object System.Windows.Controls.TextBlock; $hint.Foreground = '#9AA3BF'; $hint.VerticalAlignment = 'Center'; $hint.Margin = '0,0,12,0'
+    $copy = New-Object System.Windows.Controls.Button; $copy.Content = 'Copiar'; $copy.Padding = '16,6'; $copy.Margin = '0,0,8,0'
+    $ok = New-Object System.Windows.Controls.Button; $ok.Content = 'Aceptar'; $ok.Padding = '16,6'; $ok.IsDefault = $true; $ok.IsCancel = $true
+    [void]$bar.Children.Add($hint); [void]$bar.Children.Add($copy); [void]$bar.Children.Add($ok)
+    [System.Windows.Controls.DockPanel]::SetDock($bar, 'Bottom'); [void]$dp.Children.Add($bar)
+    $tb = New-Object System.Windows.Controls.TextBox
+    $tb.Text = $Text; $tb.IsReadOnly = $true; $tb.TextWrapping = 'Wrap'; $tb.FontFamily = 'Consolas'; $tb.FontSize = 12
+    $tb.VerticalScrollBarVisibility = 'Auto'; $tb.MinHeight = 80; $tb.MaxHeight = 400; $tb.Padding = '6'
+    $tb.Background = '#1E2233'; $tb.Foreground = '#E6E8EF'; $tb.BorderBrush = '#323853'
+    [void]$dp.Children.Add($tb)
+    $w.Content = $dp
+    $full = "$Title`r`n$($Text -replace '(?<!\r)\n', "`r`n")`r`n`r`nSecUre $($sync.Version) $($sync.Release) | $((Get-Date).ToString('yyyy-MM-dd HH:mm:ss'))"
+    $copy.Tag = @{ Text = $full; Hint = $hint }
+    $copy.Add_Click({ param($s, $e) try { [System.Windows.Clipboard]::SetText($s.Tag.Text); $s.Tag.Hint.Text = 'Copiado al portapapeles.' } catch { $s.Tag.Hint.Text = 'No se pudo copiar.' } })
+    $ok.Add_Click({ param($s, $e) [System.Windows.Window]::GetWindow($s).Close() })
+    [void]$w.ShowDialog()
+}
+
 function Show-SUMessage {
     param([string]$Text, [string]$Title = 'SecUre', [string]$Icon = 'Information')
+    if ($Icon -in 'Error', 'Warning') {
+        $lvl = if ($Icon -eq 'Error') { 'Error' } else { 'Warning' }
+        Write-SUUiError -Text $Text -Level $lvl
+        try { Show-SUErrorWindow -Text $Text -Title $Title -Icon $Icon; return } catch {}
+    }
     [void][System.Windows.MessageBox]::Show($Text, $Title, 'OK', $Icon)
 }
 
@@ -53,7 +101,7 @@ function Invoke-SUBackground {
             if (-not $err -and $job.PS.Streams.Error.Count -gt 0) { $err = ($job.PS.Streams.Error | Select-Object -First 3 | ForEach-Object { $_.ToString() }) -join "`n" }
             Stop-SURunspaceJob $job
             Set-SUBusy $false
-            if ($err) { Set-SUStatus "Error: $err" } else { Set-SUStatus 'Listo.' }
+            if ($err) { Set-SUStatus "Error: $err"; Write-SUUiError -Text $err } else { Set-SUStatus 'Listo.' }
             if ($job.OnComplete) {
                 try { & $job.OnComplete $result $err } catch { Show-SUMessage "Error: $($_.Exception.Message)" -Icon Error }
             } elseif ($err) {
@@ -201,6 +249,8 @@ function Initialize-SUPanels {
             [void]$sp.Children.Add($tb); [void]$sp.Children.Add($st)
             $cb = New-SUCheckBox -Text '' -Tag $t.Key -ToolTip $t.Description
             $cb.Content = $sp
+            $cb.IsChecked = (@($cfg.Hardening.Selected) -contains $t.Key)
+            $cb.Add_Click({ Save-SUTweakSelection })
             [void]$sync.TweaksPanel.Children.Add($cb)
             $sync.TweakStatusBlocks[$t.Key] = $st
         }
@@ -209,6 +259,12 @@ function Initialize-SUPanels {
 
 function Get-SUTweakCheckBoxes {
     return @($sync.TweaksPanel.Children | Where-Object { $_ -is [System.Windows.Controls.CheckBox] })
+}
+
+function Save-SUTweakSelection {
+    # Lo que se marca en Hardening se guarda al momento: al volver a abrir SecUre sigue marcado
+    try { Save-SUHardeningSelection -Keys @(Get-SUTweakCheckBoxes | Where-Object { $_.IsChecked } | ForEach-Object { [string]$_.Tag }) }
+    catch { Write-SUUiError -Text "No se pudo guardar la selección de hardening: $($_.Exception.Message)" -Level Warning }
 }
 
 function Update-SUGeoSelectedText {
@@ -237,9 +293,9 @@ function Invoke-SURefresh {
             if (-not $t.Job.Handle.IsCompleted) { return }
             $s.Stop()
             $result = $null
-            try { $result = $t.Job.PS.EndInvoke($t.Job.Handle) } catch { Set-SUStatus "Error al actualizar ($($t.Name)): $($_.Exception.InnerException.Message)" }
+            try { $result = $t.Job.PS.EndInvoke($t.Job.Handle) } catch { $m = "Error al actualizar ($($t.Name)): $($_.Exception.InnerException.Message)"; Set-SUStatus $m; Write-SUUiError -Text $m }
             Stop-SURunspaceJob $t.Job
-            try { if ($null -ne $result) { & $t.Apply (@($result)[-1]) } } catch { Set-SUStatus "Error al mostrar ($($t.Name)): $($_.Exception.Message)" }
+            try { if ($null -ne $result) { & $t.Apply (@($result)[-1]) } } catch { $m = "Error al mostrar ($($t.Name)): $($_.Exception.Message)"; Set-SUStatus $m; Write-SUUiError -Text $m }
             $sync.Refreshing[$t.Name] = $false
             $next = $sync.RefreshPending[$t.Name]
             if ($next) { $sync.RefreshPending[$t.Name] = $null; Invoke-SURefresh -Name $t.Name -Data $next.Data -Apply $next.Apply }
@@ -444,7 +500,8 @@ function Update-SUAlertsMenu {
 
 function Update-SULogView {
     Invoke-SURefresh -Name 'Log' -Data {
-        $lines = @(Read-SUFileTail -Path (Get-SUPath 'Log') -MaxBytes 512KB)
+        $lines = @(Read-SUFileTail -Path (Get-SUPath 'Log') -MaxBytes 2MB)
+        if ($sync.LogErrorsOnlyValue) { $lines = @($lines | Where-Object { $_ -match '^\S+ \S+ \[(ERROR|WARNING)' }) }
         if ($lines.Count -gt 600) { $lines = $lines[($lines.Count - 600)..($lines.Count - 1)] }
         ($lines -join "`r`n")
     } -Apply { param($text) $sync.LogText.Text = [string]$text; $sync.LogText.ScrollToEnd() }
@@ -455,10 +512,17 @@ function Update-SUTweakStatus {
         param($result, $err)
         $h = @($result)[0]
         if (-not $h) { return }
+        # Primera vez: se marcan los que ya están aplicados, para que la selección refleje el estado real
+        if (-not (Get-SUConfig -NoCache).Hardening.SelectionSaved) {
+            foreach ($cb in (Get-SUTweakCheckBoxes)) { if ($h[[string]$cb.Tag] -eq $true) { $cb.IsChecked = $true } }
+            Save-SUTweakSelection
+        }
+        $hcfg = (Get-SUConfig).Hardening
+        $applied = if ($hcfg.Enforce) { @($hcfg.Applied) } else { @() }
         foreach ($k in $sync.TweakStatusBlocks.Keys) {
             $tb = $sync.TweakStatusBlocks[$k]
             switch ($h[$k]) {
-                $true { $tb.Text = '[aplicado]'; $tb.Foreground = '#4ADE80' }
+                $true { $tb.Text = if ($applied -contains $k) { '[aplicado, se mantiene]' } else { '[aplicado]' }; $tb.Foreground = '#4ADE80' }
                 $false { $tb.Text = '[no aplicado]'; $tb.Foreground = '#FBBF24' }
                 default { $tb.Text = ''; }
             }
@@ -570,5 +634,69 @@ function Update-SUPersistGrid {
         $hi = @($rows | Where-Object { $_.Risk -eq 'Alto' }).Count
         $mid = @($rows | Where-Object { $_.Risk -eq 'Medio' }).Count
         $sync.PersistCount.Text = "$($rows.Count) entradas: $hi de riesgo alto, $mid medio"
+    }
+}
+
+# ------------------------------- Actualizaciones ------------------------------------------
+
+function Invoke-SUGuiUpdate {
+    # Instala la última release, reinicia el motor y vuelve a abrir la ventana con la versión nueva
+    param([bool]$Installed)
+    if (-not $Installed) {
+        # SecUre no está instalado: se vuelve a abrir con "irm | iex", que siempre trae la última
+        $ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+        Start-Process -FilePath $ps -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"irm '$($sync.SourceUrl)' | iex`""
+        $sync.Form.Close()
+        return
+    }
+    Invoke-SUBackground -BusyText 'Actualizando SecUre...' -ScriptBlock {
+        [void](Install-SUUpdate)
+        if (Get-SUEngineTaskInfo) { Stop-SUEngineTask; Start-Sleep -Milliseconds 800; Start-SUEngineTask }
+        'ok'
+    } -OnComplete {
+        param($r, $e)
+        if ($e) { Show-SUMessage "No se pudo actualizar SecUre:`n$e" -Icon Error; return }
+        Start-SUInstalledGui
+        $sync.Form.Close()
+    }
+}
+
+function Update-SUUpdateInfo {
+    param([switch]$Startup, [switch]$Interactive)
+    $sync.UpdateMode = if ($Interactive) { 'Interactive' } elseif ($Startup) { 'Startup' } else { '' }
+    Invoke-SURefresh -Name 'Update' -Data { Get-SUUpdateInfo } -Apply {
+        param($u)
+        $mode = $sync.UpdateMode; $sync.UpdateMode = ''
+        $run = Get-SUReleaseNumber $u.Running
+        $ins = Get-SUReleaseNumber $u.Installed
+        $lat = if ($u.Latest) { $u.Latest.Number } else { 0 }
+        $runText = if ($run) { $u.Running } else { 'compilación local' }
+        $insText = if ($u.Installed) { $(if ($ins) { $u.Installed } else { 'compilación local' }) } else { 'no instalado' }
+        $latText = if ($u.Latest) { $u.Latest.Tag } else { "no se pudo consultar ($($u.Error))" }
+        $sync.UpdateText.Text = "Versión en uso: $runText  |  Instalada en el equipo: $insText  |  Última publicada: $latText"
+        if (-not $u.Latest) {
+            if ($mode -eq 'Interactive') { Show-SUMessage "No se pudo consultar GitHub:`n$($u.Error)" -Icon Warning }
+            return
+        }
+        $installed = [bool]$u.Installed
+        if ($mode -eq 'Startup' -and $installed -and $ins -gt 0 -and $ins -lt $lat -and $run -ge $lat) {
+            # Abierto con la última versión (irm) y la instalada es más vieja: se actualiza sola, sin preguntar
+            Invoke-SUBackground -BusyText 'Actualizando el SecUre instalado...' -ScriptBlock {
+                [void](Install-SUUpdate)
+                if (Get-SUEngineTaskInfo) { Stop-SUEngineTask; Start-Sleep -Milliseconds 800; Start-SUEngineTask }
+                'ok'
+            } -OnComplete { param($r, $e) if (-not $e) { Set-SUStatus 'El SecUre instalado se ha actualizado a esta versión y el motor se ha reiniciado.' }; Update-SUUpdateInfo }
+            return
+        }
+        $newer = $lat -gt $run
+        if (-not $newer) {
+            if ($mode -eq 'Interactive') { Show-SUMessage "Ya tienes la última versión ($($u.Latest.Tag))." }
+            return
+        }
+        if ($mode -eq 'Startup' -and ($run -eq 0 -or [string](Get-SUState).UpdateDeclined -eq $u.Latest.Tag)) { return }
+        if (-not $mode) { return }
+        $msg = "Hay una versión nueva de SecUre: $($u.Latest.Tag) (estás usando $runText).`n`n¿Actualizar ahora? La ventana se cerrará y se abrirá de nuevo con la versión nueva; el motor también se reinicia."
+        if (Confirm-SU $msg 'SecUre - Actualización') { Invoke-SUGuiUpdate -Installed $installed }
+        else { Update-SUState @{ UpdateDeclined = $u.Latest.Tag }; Set-SUStatus 'Actualización pospuesta: se puede hacer desde Panel > Buscar actualizaciones.' }
     }
 }

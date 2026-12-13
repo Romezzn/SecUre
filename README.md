@@ -25,7 +25,7 @@ El `secure.ps1` compilado es 100 % ASCII (las tildes van escapadas), así que fu
 | **Nivel de auditoría** | Un selector (Básico / Recomendado / Completo) configura todas las subcategorías de auditoría de Windows y el tamaño del registro de seguridad. |
 | **Sysmon** | Instalación con un botón desde la web oficial de Microsoft (se verifica la firma) con una configuración propia para servidores. SecUre analiza sus eventos: servicios web o Office que abren consolas (web shells, macros), PowerShell ofuscado, lectura de la memoria de LSASS (robo de contraseñas), inyección de código, suscripciones WMI, procesos manipulados, controladores sin firma y cambios en el arranque. |
 | **Programas de arranque** | Analiza todos los sitios donde un programa puede arrancar solo: Run/RunOnce (máquina y cada usuario), carpetas Inicio, servicios y controladores, tareas programadas, Winlogon, IFEO y SilentProcessExit, AppInit/AppCert, paquetes LSA, monitores de impresión, netsh, Active Setup, BootExecute, AutoRun de cmd y suscripciones WMI. Calcula el riesgo (firma, carpeta, ubicación) y avisa de los nuevos de riesgo alto. |
-| **VirusTotal** | Comprueba la huella SHA256 de los programas que se ejecutan y de los de arranque (opcionalmente sube los desconocidos). Respuesta automática configurable a partir de N detecciones: avisar, detener (mata el proceso y sus hijos, lo aísla de la red y desactiva su arranque) o cuarentena (además mueve el archivo). Todo se puede restaurar. Nunca toca archivos de Windows firmados por Microsoft. Respeta el límite de la API gratuita (4/min, 500/día). La clave se guarda cifrada. |
+| **VirusTotal** | Comprueba la huella SHA256 de los programas que se ejecutan y de los de arranque (si VirusTotal no conoce un archivo sospechoso, sin firma o en carpetas de usuario, lo sube para analizarlo). Respuesta automática configurable a partir de N detecciones: avisar, detener (mata el proceso y sus hijos, lo aísla de la red y desactiva su arranque) o cuarentena (además mueve el archivo). Todo se puede restaurar. Nunca toca archivos de Windows firmados por Microsoft. Respeta el límite de la API gratuita (4/min, 500/día). La clave se guarda cifrada. |
 | **Bloqueo automático de IPs** | Reglas `SecUre-Block-In-NNN` del Firewall de Windows (1000 direcciones por regla), con expiración y **reincidencia** (tras N bloqueos → permanente). |
 | **Bloqueos existentes** | Detecta las IPs que ya estaban bloqueadas por otras reglas del Firewall (manuales, IPBan, RdpGuard...) y las muestra con su país y el motivo real (descripción de la regla + intentos fallidos encontrados en los registros). Al desbloquearlas desde SecUre se quitan también de esa regla. |
 | **País de origen** | Base IP → país sin conexión (ip-location-db, CC0), se descarga una vez y se actualiza cada 7 días; búsqueda en milisegundos. |
@@ -39,7 +39,9 @@ El `secure.ps1` compilado es 100 % ASCII (las tildes van escapadas), así que fu
 | **Integridad** | Línea base y comparación de: perfiles/reglas del Firewall, administradores, usuarios, servicios, tareas, autoarranques, `hosts`, puertos en escucha, recursos compartidos, claves de seguridad del registro (RDP, UAC, LSA, WDigest, puertas traseras `sethc`/`utilman`), auditoría y exclusiones de Defender. Reactiva automáticamente el Firewall y Defender si alguien los apaga. |
 | **Anti-manipulación** | Si alguien borra o desactiva reglas de SecUre, el motor las restaura y avisa. La carpeta de datos solo es modificable por Administradores/SYSTEM. |
 | **Excepciones** | IPs/CIDR/rangos que nunca se bloquean. Se **recortan** de los rangos de países y listas (no te quedas fuera aunque tu país esté bloqueado). Botones para añadir tu IP de sesión RDP y las redes locales. |
-| **Hardening** | 23 ajustes con aplicar/deshacer/estado (`config/tweaks.json`, mismo formato que los tweaks de WinUtil). |
+| **Hardening** | 23 ajustes con aplicar/deshacer/estado (`config/tweaks.json`, mismo formato que los tweaks de WinUtil). La selección se guarda, los que ya están aplicados se saltan y los aplicados desde SecUre se **mantienen**: si alguien los deshace, el motor los vuelve a aplicar y avisa. |
+| **Instalación y actualizaciones** | *Instalar / actualizar SecUre* lo deja en `C:\ProgramData\SecUre\bin` con accesos directos en el menú Inicio y el escritorio. El motor busca una release nueva en GitHub cada 6 h, comprueba la descarga (huella SHA256 publicada por GitHub y que sea un SecUre válido), la instala guardando la anterior como `secure.ps1.bak` y se reinicia. La ventana avisa al abrirse y se reabre con la versión nueva. |
+| **Errores** | Todos los errores y avisos de la ventana se guardan en el registro (pestaña *Registro*, filtro *Solo errores y avisos*) y se muestran en una ventana con botón **Copiar**. |
 | **Notificaciones** | Visor de eventos (Aplicación, origen `SecUre`) + webhook Discord / Slack / Teams / Telegram / genérico. |
 
 ## Arquitectura
@@ -86,7 +88,7 @@ Línea de comandos:
 
 1. **Excepciones** → *Añadir mi(s) IP(s) de sesión RDP actual* y las IPs fijas de administración.
 2. **Hardening** → *Nivel de auditoría: Recomendado* → *Aplicar nivel*, y luego *Marcar recomendados* → *Aplicar* (log del Firewall y resto de ajustes).
-3. **Panel** → *Instalar / actualizar motor*.
+3. **Panel** → *Instalar / actualizar SecUre* (a partir de ahí se abre desde el acceso directo y se actualiza solo).
 4. **Integridad** → *Aceptar estado actual como línea base*.
 5. **Malware** → *Instalar Sysmon* y, si quieres VirusTotal, tu clave gratuita de virustotal.com.
 6. Opcional: **Países y listas** y **Ajustes → Notificaciones**.
@@ -100,6 +102,7 @@ o desde consola `Get-NetFirewallRule -Group SecUre | Remove-NetFirewallRule`.
   SecUre cubre inundaciones de conexiones desde pocas IPs.
 - La detección de escaneos depende del log de paquetes descartados del Firewall.
 - Las excepciones IPv6 no se recortan de los rangos IPv6 de países (sí de los IPv4).
-- La API gratuita de VirusTotal (4 consultas/min, 500/día) no está pensada para uso comercial; para empresas hace falta una clave de pago (sube los límites en `Malware`).
+- La API gratuita de VirusTotal (4 consultas/min, 500/día) es para uso no comercial: cada usuario pone su propia clave. Integrarla en un producto de pago requiere la licencia comercial de VirusTotal.
+- Lo que se sube a VirusTotal queda disponible para la comunidad de seguridad: SecUre solo sube ejecutables y scripts sospechosos, nunca documentos.
 - VirusTotal reconoce malware conocido por su huella; para lo nuevo o hecho a medida están Sysmon, las alertas de comportamiento y Defender.
 - Requiere Windows Server 2016 o posterior (PowerShell 5.1).

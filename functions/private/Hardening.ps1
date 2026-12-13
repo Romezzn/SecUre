@@ -19,9 +19,12 @@ function Set-SURegistryValue {
 }
 
 function Invoke-SUTweak {
+    # Devuelve 'Hecho' o 'Saltado' (ya estaba como se pedía); lanza error si falla
     param([Parameter(Mandatory)][string]$Key, [switch]$Undo)
     $tw = Get-SUTweaks | Where-Object { $_.Key -eq $Key }
     if (-not $tw) { throw "Ajuste desconocido: $Key" }
+    $before = Test-SUTweak -Tweak $tw
+    if ((-not $Undo -and $before -eq $true) -or ($Undo -and $before -eq $false)) { return 'Saltado' }
     if ($Undo -and @($tw.Registry | Where-Object { $_ }).Count -eq 0 -and @($tw.UndoScript | Where-Object { $_ }).Count -eq 0) {
         if ($tw.NoUndo) { throw [string]$tw.NoUndo }
         throw 'este ajuste no tiene accion de deshacer.'
@@ -56,6 +59,7 @@ function Invoke-SUTweak {
         if (-not $Undo -or -not $diag.Count) { $msg += "`n    Normalmente es porque una directiva de grupo (GPO) del dominio controla este ajuste y lo sobrescribe: revisalo con 'gpresult /h informe.html'." }
         throw $msg
     }
+    return 'Hecho'
 }
 
 function Get-SUAuditSettings {
@@ -115,13 +119,79 @@ function Invoke-SUWithBaselineDelta {
 }
 
 function Invoke-SUTweaks {
-    # Aplica/deshace varios ajustes sin que integridad los tome por cambios no autorizados
-    param([Parameter(Mandatory)][string[]]$Keys, [switch]$Undo)
+    <#
+      Aplica/deshace varios ajustes sin que integridad los tome por cambios no autorizados. Los que ya están
+      como se pide se saltan. Con -Remember se guarda qué ajustes aplicó el usuario, para mantenerlos.
+      Devuelve @{ Done; Skipped; Errors } (listas de nombres / textos de error).
+    #>
+    param([Parameter(Mandatory)][string[]]$Keys, [switch]$Undo, [switch]$Remember)
     $verb = if ($Undo) { 'deshechos' } else { 'aplicados' }
-    $errs = @(Invoke-SUWithBaselineDelta -Reason "ajustes de hardening $verb desde SecUre" -Action {
-            foreach ($k in $Keys) { try { Invoke-SUTweak -Key $k -Undo:$Undo | Out-Null } catch { "$k : $($_.Exception.Message)" } }
-        } | Where-Object { $_ -is [string] })
-    return , $errs
+    $names = @{}
+    foreach ($t in (Get-SUTweaks)) { $names[$t.Key] = [string]$t.Content }
+    $res = @(Invoke-SUWithBaselineDelta -Reason "ajustes de hardening $verb desde SecUre" -Action {
+            foreach ($k in $Keys) {
+                try { [pscustomobject]@{ Key = $k; Result = [string](Invoke-SUTweak -Key $k -Undo:$Undo); Error = '' } }
+                catch { [pscustomobject]@{ Key = $k; Result = 'Error'; Error = $_.Exception.Message } }
+            }
+        } | Where-Object { $_ -and $_.PSObject.Properties['Key'] })
+    $out = [pscustomobject]@{
+        Done    = @($res | Where-Object { $_.Result -eq 'Hecho' } | ForEach-Object { $names[$_.Key] })
+        Skipped = @($res | Where-Object { $_.Result -eq 'Saltado' } | ForEach-Object { $names[$_.Key] })
+        Errors  = @($res | Where-Object { $_.Result -eq 'Error' } | ForEach-Object { "$($names[$_.Key]): $($_.Error)" })
+    }
+    foreach ($e in $out.Errors) { Write-SULog "Hardening: $e" -Level Error }
+    if ($out.Skipped.Count) { Write-SULog "Hardening: ya estaban $verb, se saltan: $($out.Skipped -join '; ')" }
+    if ($Remember) {
+        $ok = @($res | Where-Object { $_.Result -ne 'Error' } | ForEach-Object { $_.Key })
+        $cfg = Get-SUConfig -NoCache
+        $applied = [Collections.Generic.List[string]]::new()
+        foreach ($k in @($cfg.Hardening.Applied | Where-Object { $_ })) { if (-not $applied.Contains([string]$k)) { $applied.Add([string]$k) } }
+        foreach ($k in $ok) { if ($Undo) { [void]$applied.Remove($k) } elseif (-not $applied.Contains($k)) { $applied.Add($k) } }
+        $cfg.Hardening.Applied = @($applied)
+        Save-SUConfig -Config $cfg
+    }
+    return $out
+}
+
+function Save-SUHardeningSelection {
+    # Ventana: guarda qué ajustes están marcados para que no se pierdan al cerrar
+    param([string[]]$Keys)
+    $cfg = Get-SUConfig -NoCache
+    $cfg.Hardening.Selected = @($Keys | Where-Object { $_ })
+    $cfg.Hardening.SelectionSaved = $true
+    Save-SUConfig -Config $cfg
+}
+
+function Invoke-SUHardeningEnforce {
+    <#
+      Motor: los ajustes que el usuario aplicó desde SecUre se mantienen. Si alguien (o algo) los deshace,
+      se vuelven a aplicar y se avisa. Si no se pueden reaplicar (p. ej. una GPO los pisa), se avisa una sola vez.
+    #>
+    $cfg = Get-SUConfig
+    Update-SUState @{ LastHardeningCheck = (Get-SUNowText) }
+    $keys = @($cfg.Hardening.Applied | Where-Object { $_ } | ForEach-Object { [string]$_ })
+    if (-not $keys.Count) { return 0 }
+    $audit = Get-SUAuditSettings
+    $tweaks = @(Get-SUTweaks | Where-Object { $keys -contains $_.Key })
+    $reverted = @($tweaks | Where-Object { (Test-SUTweak -Tweak $_ -Audit $audit) -eq $false })
+    $failing = @((Get-SUState).HardeningFailing | Where-Object { $_ } | ForEach-Object { [string]$_ })
+    if (-not $reverted.Count) {
+        if ($failing.Count) { Update-SUState @{ HardeningFailing = @() } }
+        return 0
+    }
+    $r = Invoke-SUTweaks -Keys @($reverted | ForEach-Object { $_.Key })
+    if ($r.Done.Count) {
+        Send-SUAlert -Severity Warning -Category 'Hardening' -Title 'Ajustes de hardening deshechos y restaurados' `
+            -Message "Se habían deshecho fuera de SecUre y se han vuelto a aplicar: $($r.Done -join '; ')."
+    }
+    $nowFailing = @($reverted | Where-Object { $r.Done -notcontains [string]$_.Content } | ForEach-Object { $_.Key })
+    $newFail = @($nowFailing | Where-Object { $failing -notcontains $_ })
+    if ($newFail.Count -and $r.Errors.Count) {
+        Send-SUAlert -Severity Warning -Category 'Hardening' -Title 'No se pueden mantener algunos ajustes de hardening' `
+            -Message ("Se deshicieron y no se pueden volver a aplicar (no se volverá a avisar hasta que se arreglen):`n" + ($r.Errors -join "`n"))
+    }
+    Update-SUState @{ HardeningFailing = @($nowFailing) }
+    return $r.Done.Count
 }
 
 function Test-SUTweak {
