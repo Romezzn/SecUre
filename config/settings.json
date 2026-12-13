@@ -111,6 +111,7 @@
     "AutoRemediateFirewall": true,
     "AutoRemediateDefender": true,
     "IgnoreDynamicPorts": true,
+    "IgnoreStartModeServices": ["BITS", "TrustedInstaller"],
     "Categories": ["FirewallProfiles", "FirewallRules", "LocalAdmins", "LocalUsers", "Services", "ScheduledTasks", "Autoruns", "HostsFile", "ListeningPorts", "Shares", "SecurityRegistry", "AuditPolicy", "Defender"],
     "Registry": [
       { "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server", "Name": "fDenyTSConnections" },

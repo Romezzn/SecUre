@@ -182,12 +182,26 @@ function Compare-SUBaseline {
         Write-SUJson -Path (Get-SUPath 'Baseline') -Object $base
         Write-SULog 'Línea base: la categoría Autoruns se ha ampliado a todas las ubicaciones de arranque.'
     }
+    # Servicios cuyo tipo de inicio alterna Windows por su cuenta (BITS, TrustedInstaller...):
+    # se comparan sin el tipo de inicio; la ruta y la cuenta siguen vigiladas
+    $volatile = @{}
+    foreach ($n in @((Get-SUConfig).Integrity.IgnoreStartModeServices)) { if ($n) { $volatile[([string]$n).ToLowerInvariant()] = $true } }
     $diffs = New-Object System.Collections.Generic.List[object]
     foreach ($cat in $cur.Keys) {
         $prop = $base.Categories.PSObject.Properties[$cat]
         if (-not $prop) { continue }
         $old = @($prop.Value | Where-Object { $_ })
         $new = @($cur[$cat])
+        if ($cat -eq 'Services' -and $volatile.Count -gt 0) {
+            $strip = {
+                param($x)
+                $p = ([string]$x) -split '\|', 4
+                if ($p.Count -eq 4 -and $volatile.ContainsKey($p[0].ToLowerInvariant())) { $p[1] = '*'; return ($p -join '|') }
+                return [string]$x
+            }
+            $old = @($old | ForEach-Object { & $strip $_ } | Sort-Object -Unique)
+            $new = @($new | ForEach-Object { & $strip $_ } | Sort-Object -Unique)
+        }
         $oldSet = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList (, [string[]]$old)
         $newSet = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList (, [string[]]$new)
         $removed = @($old | Where-Object { -not $newSet.Contains($_) })
