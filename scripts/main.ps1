@@ -63,6 +63,7 @@ $sync.BusyCount = 0
 Initialize-SUPanels
 Initialize-SURunspacePool
 Sync-SUConfigToUi
+Register-SUAutoSave
 $sync.VersionText.Text = "SecUre $($sync.Version)  |  Datos en $(Get-SUPath 'Root')"
 
 # ---------------------------------------- Panel ------------------------------------------
@@ -491,8 +492,15 @@ $sync.BtnVtKeySave.Add_Click({
         if (-not $k -and -not (Confirm-SU '¿Borrar la clave guardada de VirusTotal?')) { return }
         Set-SUVtApiKey -ApiKey $k
         $sync.VtKeyBox.Password = ''
+        # Guardar una clave es querer usar VirusTotal: se activa y queda guardado
+        $on = ''
+        if ($k -and -not $sync.cfg_Malware_VirusTotalEnabled.IsChecked) {
+            $sync.cfg_Malware_VirusTotalEnabled.IsChecked = $true
+            Save-SUControlNow -Name 'cfg_Malware_VirusTotalEnabled'
+            $on = ' VirusTotal activado.'
+        }
         Update-SUMalwareTab
-        Set-SUStatus $(if ($k) { 'Clave de VirusTotal guardada (cifrada).' } else { 'Clave de VirusTotal borrada.' })
+        Set-SUStatus $(if ($k) { "Clave de VirusTotal guardada (cifrada).$on" } else { 'Clave de VirusTotal borrada.' })
     })
 $sync.BtnVtKeyTest.Add_Click({
         $k = $sync.VtKeyBox.Password.Trim()

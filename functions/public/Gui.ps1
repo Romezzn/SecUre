@@ -125,6 +125,11 @@ function Get-SUConfigNode {
 }
 
 function Sync-SUConfigToUi {
+    $sync.SyncingUi = $true
+    try { Sync-SUConfigToUiCore } finally { $sync.SyncingUi = $false }
+}
+
+function Sync-SUConfigToUiCore {
     $cfg = Get-SUConfig -NoCache
     foreach ($name in (Get-SUConfigControls)) {
         $ctrl = $sync[$name]
@@ -150,42 +155,94 @@ function Sync-SUConfigToUi {
     Update-SUGeoSelectedText
 }
 
+function Set-SUConfigFromControl {
+    # Copia en $Config el valor de un control cfg_* (lanza error si un número no es válido)
+    param($Config, [string]$Name)
+    $ctrl = $sync[$Name]
+    $parts = $Name.Substring(4).Split('_')
+    $parent = Get-SUConfigNode -Config $Config -Parts ($parts[0..($parts.Count - 2)])
+    $leaf = $parts[-1]
+    $cur = $parent.$leaf
+    $new = $null
+    switch ($ctrl.GetType().Name) {
+        'CheckBox' { $new = [bool]$ctrl.IsChecked }
+        'ComboBox' { $new = if ($ctrl.SelectedItem) { [string]$ctrl.SelectedItem.Content } else { $cur } }
+        'TextBox' {
+            $t = $ctrl.Text.Trim()
+            if ($cur -is [array]) {
+                $items = @($t -split '[,;\s]+' | Where-Object { $_ })
+                $nums = @($items | Where-Object { $_ -match '^\d+$' })
+                $new = if ($items.Count -gt 0 -and $nums.Count -eq $items.Count) { @($items | ForEach-Object { [int]$_ }) } else { @($items) }
+            } elseif ($cur -is [int] -or $cur -is [long] -or $cur -is [double]) {
+                $n = 0
+                if (-not [int]::TryParse($t, [ref]$n) -or $n -lt 0) { throw "Valor numérico no válido en '$($Name.Substring(4) -replace '_',' > ')': '$t'" }
+                $new = $n
+            } else { $new = $t }
+        }
+    }
+    $parent.$leaf = $new
+}
+
+function Set-SUConfigFromPanels {
+    # Listas de casillas (fuentes de fuerza bruta, eventos de intrusión, listas de IPs y países)
+    param($Config)
+    $i = 0
+    foreach ($cb in $sync.BruteSourcesPanel.Children) { $Config.BruteForce.Sources[$i].Enabled = [bool]$cb.IsChecked; $i++ }
+    $i = 0
+    foreach ($cb in $sync.IntrusionEventsPanel.Children) { $Config.Intrusion.Events[$i].Enabled = [bool]$cb.IsChecked; $i++ }
+    $i = 0
+    foreach ($cb in $sync.FeedsPanel.Children) { $Config.Feeds.Lists[$i].Enabled = [bool]$cb.IsChecked; $i++ }
+    $Config.Geo.Countries = @($sync.CountryPanel.Children | Where-Object { $_.IsChecked } | ForEach-Object { [string]$_.Tag })
+}
+
 function Get-SUUiConfig {
     # Construye la configuración a partir de lo que hay en pantalla (lanza error si un número no es válido)
     $cfg = Get-SUConfig -NoCache
-    foreach ($name in (Get-SUConfigControls)) {
-        $ctrl = $sync[$name]
-        $parts = $name.Substring(4).Split('_')
-        $parent = Get-SUConfigNode -Config $cfg -Parts ($parts[0..($parts.Count - 2)])
-        $leaf = $parts[-1]
-        $cur = $parent.$leaf
-        $new = $null
-        switch ($ctrl.GetType().Name) {
-            'CheckBox' { $new = [bool]$ctrl.IsChecked }
-            'ComboBox' { $new = if ($ctrl.SelectedItem) { [string]$ctrl.SelectedItem.Content } else { $cur } }
-            'TextBox' {
-                $t = $ctrl.Text.Trim()
-                if ($cur -is [array]) {
-                    $items = @($t -split '[,;\s]+' | Where-Object { $_ })
-                    $nums = @($items | Where-Object { $_ -match '^\d+$' })
-                    $new = if ($items.Count -gt 0 -and $nums.Count -eq $items.Count) { @($items | ForEach-Object { [int]$_ }) } else { @($items) }
-                } elseif ($cur -is [int] -or $cur -is [long] -or $cur -is [double]) {
-                    $n = 0
-                    if (-not [int]::TryParse($t, [ref]$n) -or $n -lt 0) { throw "Valor numérico no válido en '$($name.Substring(4) -replace '_',' > ')': '$t'" }
-                    $new = $n
-                } else { $new = $t }
-            }
-        }
-        $parent.$leaf = $new
-    }
-    $i = 0
-    foreach ($cb in $sync.BruteSourcesPanel.Children) { $cfg.BruteForce.Sources[$i].Enabled = [bool]$cb.IsChecked; $i++ }
-    $i = 0
-    foreach ($cb in $sync.IntrusionEventsPanel.Children) { $cfg.Intrusion.Events[$i].Enabled = [bool]$cb.IsChecked; $i++ }
-    $i = 0
-    foreach ($cb in $sync.FeedsPanel.Children) { $cfg.Feeds.Lists[$i].Enabled = [bool]$cb.IsChecked; $i++ }
-    $cfg.Geo.Countries = @($sync.CountryPanel.Children | Where-Object { $_.IsChecked } | ForEach-Object { [string]$_.Tag })
+    foreach ($name in (Get-SUConfigControls)) { Set-SUConfigFromControl -Config $cfg -Name $name }
+    Set-SUConfigFromPanels -Config $cfg
     return $cfg
+}
+
+function Save-SUControlNow {
+    <#
+      Guardado inmediato: cada opción se guarda en cuanto se cambia (sin depender del botón Guardar),
+      así se conserva al cerrar, al reiniciar y tras una actualización. Solo guarda lo que ha cambiado,
+      para que un número a medio escribir en otro campo no bloquee el resto.
+    #>
+    param([string]$Name, [switch]$Panels)
+    if ($sync.SyncingUi) { return }
+    try {
+        $cfg = Get-SUConfig -NoCache
+        if ($Panels) {
+            $i = 0
+            foreach ($cb in $sync.BruteSourcesPanel.Children) { $cfg.BruteForce.Sources[$i].Enabled = [bool]$cb.IsChecked; $i++ }
+            $i = 0
+            foreach ($cb in $sync.IntrusionEventsPanel.Children) { $cfg.Intrusion.Events[$i].Enabled = [bool]$cb.IsChecked; $i++ }
+        } else { Set-SUConfigFromControl -Config $cfg -Name $Name }
+        Save-SUConfig -Config $cfg
+        if ($Name -eq 'cfg_Ui_StartAtLogon' -and (Test-Path (Get-SUEngineScriptPath))) {
+            $on = [bool]$cfg.Ui.StartAtLogon
+            Invoke-SUWithBaselineDelta -Reason 'tarea de la bandeja de SecUre' -Action { Set-SUTrayTask -Enabled $on }
+        }
+        Set-SUStatus 'Cambio guardado. El motor lo aplicará en su próximo ciclo.'
+    } catch {
+        Set-SUStatus "No guardado: $($_.Exception.Message)"
+    }
+}
+
+function Register-SUAutoSave {
+    # Geobloqueo y listas de IPs quedan fuera: bloquean tráfico y se aplican con su botón (que avisa antes)
+    foreach ($name in @(Get-SUConfigControls | Where-Object { $_ -notlike 'cfg_Geo_*' -and $_ -notlike 'cfg_Feeds_*' })) {
+        $ctrl = $sync[$name]
+        switch ($ctrl.GetType().Name) {
+            'CheckBox' { $ctrl.Add_Click({ param($s, $e) Save-SUControlNow -Name $s.Name }) }
+            'ComboBox' { $ctrl.Add_SelectionChanged({ param($s, $e) Save-SUControlNow -Name $s.Name }) }
+            'TextBox' { $ctrl.Add_LostFocus({ param($s, $e) Save-SUControlNow -Name $s.Name }) }
+        }
+    }
+    foreach ($panel in @($sync.BruteSourcesPanel, $sync.IntrusionEventsPanel)) {
+        foreach ($cb in @($panel.Children)) { $cb.Add_Click({ Save-SUControlNow -Panels }) }
+    }
 }
 
 function Save-SUUiConfig {
