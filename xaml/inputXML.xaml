@@ -567,6 +567,16 @@
                                         <Button Name="BtnSysmonInstall" Content="Instalar / actualizar Sysmon" Style="{StaticResource Primary}"/>
                                         <Button Name="BtnSysmonUninstall" Content="Desinstalar"/>
                                     </WrapPanel>
+                                    <WrapPanel Margin="0,8,0,0">
+                                        <TextBlock Text="Ante un ataque claro:" Style="{StaticResource Label}"/>
+                                        <ComboBox Name="cfg_Sysmon_Response" Width="130">
+                                            <ComboBoxItem Content="Avisar"/>
+                                            <ComboBoxItem Content="Detener"/>
+                                            <ComboBoxItem Content="Cuarentena"/>
+                                        </ComboBox>
+                                        <Button Name="BtnSaveSysmon" Content="Guardar" Style="{StaticResource Primary}"/>
+                                    </WrapPanel>
+                                    <TextBlock Style="{StaticResource Hint}" Text="Actúa sin esperar a VirusTotal en lo más fiable: si un servicio web, SQL u Office abre una consola, se detiene esa consola; si un programa SIN firma lee las contraseñas de LSASS, inyecta código o vacía otro proceso, se detiene (y con Cuarentena se aparta el archivo). Nunca toca programas con firma válida, archivos de Windows ni tus excepciones. Todo se puede restaurar en Cuarentena."/>
                                 </StackPanel>
                             </Border>
                             <Border Background="{StaticResource Card}" CornerRadius="8" Padding="14" Margin="0,0,10,8" MinWidth="520">

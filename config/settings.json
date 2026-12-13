@@ -42,7 +42,8 @@
     "Applied": []
   },
   "Sysmon": {
-    "Alerts": true
+    "Alerts": true,
+    "Response": "Detener"
   },
   "Firewall": {
     "BlockOutbound": false,

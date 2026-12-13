@@ -197,6 +197,44 @@ function Uninstall-SUSysmon {
     return 'Sysmon desinstalado.'
 }
 
+function Invoke-SUSysmonResponse {
+    <#
+      Respuesta automática a las reglas de Sysmon más fiables (configurable en Sysmon.Response: Avisar, Detener, Cuarentena).
+        Child -> un servicio web/SQL/Office abrió una consola: se mata ESA consola (por PID) y sus hijos; el servicio sigue.
+        File  -> un programa hizo algo de malware (LSASS, inyección, vaciado): se contiene el programa, solo si NO tiene
+                 firma válida. Nunca se tocan archivos de Windows, del propio SecUre, permitidos o excluidos.
+      Devuelve el texto de lo que se ha hecho (para la alerta) o '' si la respuesta está en "Avisar".
+    #>
+    param([Parameter(Mandatory)][ValidateSet('Child', 'File')][string]$Kind, [Parameter(Mandatory)]$Event, [string]$Rule)
+    $action = [string](Get-SUConfig).Sysmon.Response
+    if ($action -notin 'Detener', 'Cuarentena') { return '' }
+    $v = $Event
+    if ($Kind -eq 'Child') {
+        $procId = 0
+        if (-not [int]::TryParse([string]$v.ProcessId, [ref]$procId) -or $procId -le 4) { return 'Solo aviso: el evento no indica qué proceso detener.' }
+        $killed = @(Stop-SUProcessById -ProcessId $procId -Image ([string]$v.Image) | ForEach-Object { $_ })
+        $parentName = Get-SUFileName $v.ParentImage
+        if ($killed.Count) {
+            Write-SULog "Sysmon ($Rule): detenido $($killed -join ', ')" -Level Warning
+            return "Detenida la consola abierta por el ataque y lo que lanzó: $($killed -join ', '). $parentName sigue funcionando."
+        }
+        return 'La consola ya había terminado cuando SecUre la analizó (no había nada que detener).'
+    }
+    $path = [string]$(if ($v.SourceImage) { $v.SourceImage } else { $v.Image })
+    $info = Get-SUFileInfo -Path $path
+    if (-not $info -or -not $info.Sha256) { return 'Solo aviso: el programa ya no existe.' }
+    $name = Get-SUFileName $path
+    if ($info.Signed) { return "Solo aviso: $name tiene firma digital válida ($($info.Signer)). SecUre solo actúa por su cuenta con programas sin firma." }
+    $crit = Test-SUCriticalFile $info
+    if ($crit) { return "Solo aviso: $name $crit." }
+    $vt = (Get-SUVtCache)[$info.Sha256]
+    if ($vt -and $vt.Allowed) { return "Solo aviso: $name está permitido (lo restauraste de la cuarentena)." }
+    $c = Invoke-SUContainFile -Info $info -Action $action -Source "Sysmon: $Rule" -Detections 'Comportamiento' -Label $Rule
+    Write-SULog "Sysmon ($Rule): $action sobre $path. $(@($c.Done) -join '. ')" -Level Warning
+    if (@($c.Done).Count) { return (@($c.Done) -join "`n") }
+    return "$name no se estaba ejecutando; no había nada que detener."
+}
+
 function Invoke-SUSysmonScan {
     <#
       Analiza los eventos nuevos de Sysmon: procesos nuevos (a VirusTotal, y servicios web o de Office que abren
@@ -216,7 +254,7 @@ function Invoke-SUSysmonScan {
     $sent = @{}
     $max = [Math]::Max(1, [int]$cfg.Intrusion.MaxAlertsPerRule)
     $alert = {
-        param($id, $sev, $title, $v, $what, $why, $rec, $procs)
+        param($id, $sev, $title, $v, $what, $why, $rec, $procs, $acc)
         if (-not $alertsOn) { return }
         if (-not $sent[$id]) { $sent[$id] = 0 }
         if ($sent[$id] -ge $max) { return }
@@ -228,7 +266,7 @@ function Invoke-SUSysmonScan {
                 Cuando        = [string]$v.UtcTime + ' (UTC)'
                 Como          = ((@('Image', 'CommandLine', 'ParentImage', 'ParentCommandLine', 'SourceImage', 'TargetImage', 'GrantedAccess', 'TargetObject', 'Details', 'TargetFilename', 'Hashes', 'ImageLoaded', 'Signature', 'Destination', 'Consumer') | Where-Object { $v[$_] } | ForEach-Object { "$_ = $($v[$_])" }) -join "`n")
                 PorQue        = $why
-                Accion        = 'Solo aviso (los ejecutables implicados se comprueban en VirusTotal si está activado).'
+                Accion        = $(if ($acc) { $acc } else { 'Solo aviso (los ejecutables implicados se comprueban en VirusTotal si está activado).' })
                 Recomendacion = $rec
             })
     }
@@ -246,9 +284,11 @@ function Invoke-SUSysmonScan {
                 $child = (Get-SUFileName $img).ToLowerInvariant()
                 $shells = 'cmd.exe', 'powershell.exe', 'pwsh.exe', 'wscript.exe', 'cscript.exe', 'mshta.exe', 'rundll32.exe', 'regsvr32.exe', 'certutil.exe', 'bitsadmin.exe', 'whoami.exe', 'net.exe', 'net1.exe'
                 if ($parent -in 'w3wp.exe', 'httpd.exe', 'nginx.exe', 'tomcat.exe', 'php-cgi.exe', 'sqlservr.exe', 'java.exe' -and $child -in $shells) {
-                    & $alert 1 'Critical' "Un servicio web o de base de datos abrió $child" $v "$parent ejecutó $child`: $($v.CommandLine)" 'Un servidor web o SQL no debería abrir consolas: es la señal típica de una web shell o de una inyección que permite ejecutar órdenes.' 'Revisa los archivos subidos recientemente a la web y los registros del servicio; bloquea la IP de origen.' $procs
+                    $acc = Invoke-SUSysmonResponse -Kind Child -Event $v -Rule 'Servicio web o SQL abrió una consola'
+                    & $alert 1 'Critical' "Un servicio web o de base de datos abrió $child" $v "$parent ejecutó $child`: $($v.CommandLine)" 'Un servidor web o SQL no debería abrir consolas: es la señal típica de una web shell o de una inyección que permite ejecutar órdenes.' 'Revisa los archivos subidos recientemente a la web y los registros del servicio; bloquea la IP de origen.' $procs $acc
                 } elseif ($parent -in 'winword.exe', 'excel.exe', 'powerpnt.exe', 'outlook.exe', 'acrord32.exe' -and $child -in $shells) {
-                    & $alert 1 'Critical' "Un documento de Office abrió $child" $v "$parent ejecutó $child`: $($v.CommandLine)" 'Los documentos con macros maliciosas abren consolas para descargar malware.' 'Cierra el documento, no habilites macros y analiza el equipo.' $procs
+                    $acc = Invoke-SUSysmonResponse -Kind Child -Event $v -Rule 'Office abrió una consola'
+                    & $alert 1 'Critical' "Un documento de Office abrió $child" $v "$parent ejecutó $child`: $($v.CommandLine)" 'Los documentos con macros maliciosas abren consolas para descargar malware.' 'Cierra el documento, no habilites macros y analiza el equipo.' $procs $acc
                 } elseif ($child -in 'powershell.exe', 'pwsh.exe' -and ([string]$v.CommandLine) -match '(?i)(-e(nc|ncodedcommand)?\s+[A-Za-z0-9+/=]{40,}|download(string|file)|iex\s*\(|invoke-expression.*http|frombase64string)') {
                     & $alert 1 'Warning' 'PowerShell con instrucciones ofuscadas o de descarga' $v "$child`: $($v.CommandLine)" 'Las órdenes codificadas o que descargan y ejecutan código son típicas de malware y herramientas de ataque.' 'Comprueba quién lo ejecutó y desde qué programa.' $procs
                 }
@@ -261,13 +301,15 @@ function Invoke-SUSysmonScan {
             }
             8 {
                 Add-SUVtQueue -Path $img -Source 'Inyección de código (Sysmon)'
-                & $alert 8 'Critical' "Inyección de código en $(Get-SUFileName $v.TargetImage)" $v "$(Get-SUFileName $img) creó un hilo dentro de $(Get-SUFileName $v.TargetImage)" 'Inyectar código en otro proceso es una técnica de malware para esconderse dentro de programas legítimos.' 'Si el programa de origen no es un antivirus o herramienta conocida, trata el servidor como comprometido.' $procs
+                $acc = Invoke-SUSysmonResponse -Kind File -Event $v -Rule 'Inyección de código'
+                & $alert 8 'Critical' "Inyección de código en $(Get-SUFileName $v.TargetImage)" $v "$(Get-SUFileName $img) creó un hilo dentro de $(Get-SUFileName $v.TargetImage)" 'Inyectar código en otro proceso es una técnica de malware para esconderse dentro de programas legítimos.' 'Si el programa de origen no es un antivirus o herramienta conocida, trata el servidor como comprometido.' $procs $acc
             }
             10 {
                 $src = Get-SUFileInfo -Path $img
                 if ($src -and $src.IsMicrosoft -and $img -match '(?i)\\Windows\\(System32|SysWOW64)\\') { continue }
                 Add-SUVtQueue -Path $img -Source 'Acceso a LSASS (Sysmon)'
-                & $alert 10 'Critical' 'Posible robo de contraseñas (acceso a LSASS)' $v "$img leyó la memoria de LSASS (acceso $($v.GrantedAccess))" 'LSASS guarda las credenciales de los usuarios conectados; leer su memoria es como funcionan Mimikatz y similares.' 'Si no es tu antivirus o una herramienta de copias, cambia las contraseñas de todos los administradores.' $procs
+                $acc = Invoke-SUSysmonResponse -Kind File -Event $v -Rule 'Acceso a las contraseñas de LSASS'
+                & $alert 10 'Critical' 'Posible robo de contraseñas (acceso a LSASS)' $v "$img leyó la memoria de LSASS (acceso $($v.GrantedAccess))" 'LSASS guarda las credenciales de los usuarios conectados; leer su memoria es como funcionan Mimikatz y similares.' 'Si no es tu antivirus o una herramienta de copias, cambia las contraseñas de todos los administradores.' $procs $acc
             }
             11 {
                 $t = [string]$v.TargetFilename
@@ -289,7 +331,8 @@ function Invoke-SUSysmonScan {
             }
             25 {
                 Add-SUVtQueue -Path $img -Source 'Proceso manipulado (Sysmon)'
-                & $alert 25 'Critical' "Proceso manipulado en memoria: $(Get-SUFileName $img)" $v "$img fue modificado en memoria ($($v.Type))" 'Vaciar un proceso legítimo y llenarlo con otro código (process hollowing) es una técnica de malware.' 'Trata el servidor como comprometido si no es un programa de protección.' $procs
+                $acc = Invoke-SUSysmonResponse -Kind File -Event $v -Rule 'Proceso vaciado en memoria'
+                & $alert 25 'Critical' "Proceso manipulado en memoria: $(Get-SUFileName $img)" $v "$img fue modificado en memoria ($($v.Type))" 'Vaciar un proceso legítimo y llenarlo con otro código (process hollowing) es una técnica de malware.' 'Trata el servidor como comprometido si no es un programa de protección.' $procs $acc
             }
         }
     }

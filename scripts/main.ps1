@@ -484,6 +484,7 @@ $sync.BtnAuditLevelApply.Add_Click({
     })
 
 # ------------------------------------------- Malware -------------------------------------------
+$sync.BtnSaveSysmon.Add_Click({ if (Save-SUUiConfig) { Set-SUStatus "Respuesta ante ataques de Sysmon: $([string]$sync.cfg_Sysmon_Response.SelectedItem.Content). El motor la aplica en su próximo análisis." } })
 $sync.BtnSaveMalware.Add_Click({ if (Save-SUUiConfig) { Show-SUMessage 'Configuración de malware guardada. El motor la aplicará en su próximo ciclo.' } })
 $sync.BtnVtKeySave.Add_Click({
         $k = $sync.VtKeyBox.Password.Trim()
