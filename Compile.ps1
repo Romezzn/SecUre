@@ -49,7 +49,12 @@ function ConvertTo-AsciiPowerShell([string]$Code) {
                 $v = $t.Value.Replace('`', '``').Replace('$', '`$').Replace('"', '`"')
                 $new = '"' + (Get-CharEscaped $v '$([char]0x{0:X4})') + '"'
             }
-            'StringExpandable' { $new = Get-CharEscaped $t.Text '$([char]0x{0:X4})' }
+            'StringExpandable' {
+                # Una cadena '...' con tildes dentro de "...$( )..." no se puede escapar asi: hay que sacarla a una variable
+                $bad = @($t.NestedTokens | Where-Object { $_.Kind -eq 'StringLiteral' -and $_.Text -match '[^\x00-\x7F]' })
+                if ($bad.Count) { throw "Cadena '...' con tildes dentro de una cadena con comillas dobles (linea $($bad[0].Extent.StartLineNumber)): $($bad[0].Text). Sacala a una variable." }
+                $new = Get-CharEscaped $t.Text '$([char]0x{0:X4})'
+            }
             default { throw "Caracter no ASCII en un token '$($t.Kind)' (linea $($t.Extent.StartLineNumber)): $($t.Text)" }
         }
         $reps.Add(@($t.Extent.StartOffset, $t.Extent.EndOffset, $new))

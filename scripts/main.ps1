@@ -398,16 +398,155 @@ $sync.BtnImportConfig.Add_Click({
         Invoke-SUBackground -BusyText 'Aplicando la configuración importada...' -ScriptBlock { Sync-SUBlockRules | Out-Null; Update-SUGeoRules; Update-SUFeedRules } -OnComplete { param($r, $e) Update-SUDashboard; Show-SUMessage 'Configuración importada y aplicada.' }
     })
 
+# ------------------------------------------ Actividad ------------------------------------------
+[void]$sync.ActType.Items.Add('Todos los tipos')
+foreach ($t in (Get-SUActivityTypes)) { [void]$sync.ActType.Items.Add($t) }
+$sync.ActType.SelectedIndex = 0
+$sync.BtnActRefresh.Add_Click({ Update-SUActivity })
+$sync.ActRange.Add_SelectionChanged({ if ($sync.ActRows) { Update-SUActivity } })
+$sync.ActType.Add_SelectionChanged({ if ($sync.ActRows) { Update-SUActivity } })
+$sync.ActSev.Add_SelectionChanged({ if ($sync.ActRows) { Show-SUActivityRows } })
+$sync.ActFilter.Add_TextChanged({ if ($sync.ActRows) { Show-SUActivityRows } })
+$sync.ActGrid.Add_SelectionChanged({
+        $r = $sync.ActGrid.SelectedItem
+        $sync.ActDetail.Text = if ($r) { "$($r.Text)`r`n$(if ($r.User) { "Usuario: $($r.User)   " })$(if ($r.Ip) { "IP: $($r.Ip) ($($r.Origin))" })`r`n`r`n$($r.Data -replace "`n", "`r`n")" } else { '' }
+    })
+$sync.BtnActReport.Add_Click({
+        $hours = [int]$sync.ActRange.SelectedItem.Tag
+        $dlg = New-Object Microsoft.Win32.SaveFileDialog
+        $dlg.Filter = 'Informe HTML (*.html)|*.html'
+        $dlg.FileName = "SecUre-informe-$env:COMPUTERNAME-$((Get-Date).ToString('yyyyMMdd-HHmm')).html"
+        $dlg.InitialDirectory = [Environment]::GetFolderPath('MyDocuments')
+        if (-not $dlg.ShowDialog()) { return }
+        Invoke-SUBackground -BusyText 'Generando el informe de auditoría...' -ArgumentList @($hours, $dlg.FileName) -ScriptBlock {
+            param($hours, $path)
+            New-SUAuditReport -Start (Get-Date).AddHours(-$hours) -End (Get-Date) -Path $path
+        } -OnComplete {
+            param($r, $e)
+            if ($e) { Show-SUMessage $e -Icon Error; return }
+            Start-Process (@($r)[-1])
+        }
+    })
+
+# ------------------------------------- Nivel de auditoría -------------------------------------
+$sync.AuditLevelBox.Add_SelectionChanged({ $n = [string]$sync.AuditLevelBox.SelectedItem.Content; if ($n) { $sync.AuditLevelText.Text = (Get-SUAuditLevels)[$n].Text } })
+$sync.BtnAuditLevelApply.Add_Click({
+        $level = [string]$sync.AuditLevelBox.SelectedItem.Content
+        if (-not (Confirm-SU "¿Aplicar el nivel de auditoría «$level»?`n`n$((Get-SUAuditLevels)[$level].Text)`n`nTambién se amplía el registro de seguridad para que quepa el historial.")) { return }
+        Invoke-SUBackground -BusyText "Aplicando nivel de auditoría $level..." -ArgumentList @($level) -ScriptBlock { param($level) Set-SUAuditLevel -Level $level } -OnComplete {
+            param($r, $e)
+            $errs = @($r | ForEach-Object { $_ } | Where-Object { $_ } | ForEach-Object { [string]$_ })
+            if ($e) { Show-SUMessage $e -Icon Error }
+            elseif ($errs.Count) { Show-SUMessage ("Algunas partes no se pudieron aplicar:`n" + ($errs -join "`n")) -Icon Warning }
+            else { Set-SUStatus 'Nivel de auditoría aplicado.' }
+            Update-SUAuditLevelInfo; Update-SUTweakStatus
+        }
+    })
+
+# ------------------------------------------- Malware -------------------------------------------
+$sync.BtnSaveMalware.Add_Click({ if (Save-SUUiConfig) { Show-SUMessage 'Configuración de malware guardada. El motor la aplicará en su próximo ciclo.' } })
+$sync.BtnVtKeySave.Add_Click({
+        $k = $sync.VtKeyBox.Password.Trim()
+        if (-not $k -and -not (Confirm-SU '¿Borrar la clave guardada de VirusTotal?')) { return }
+        Set-SUVtApiKey -ApiKey $k
+        $sync.VtKeyBox.Password = ''
+        Update-SUMalwareTab
+        Set-SUStatus $(if ($k) { 'Clave de VirusTotal guardada (cifrada).' } else { 'Clave de VirusTotal borrada.' })
+    })
+$sync.BtnVtKeyTest.Add_Click({
+        $k = $sync.VtKeyBox.Password.Trim()
+        Invoke-SUBackground -BusyText 'Probando la clave de VirusTotal...' -ArgumentList @($k) -ScriptBlock { param($k) Test-SUApiKeyVt -ApiKey $(if ($k) { $k } else { Get-SUVtApiKey }) } -OnComplete {
+            param($r, $e)
+            if ($e) { Show-SUMessage $e -Icon Warning } else { Show-SUMessage (@($r)[-1]) }
+        }
+    })
+$sync.BtnSysmonInstall.Add_Click({
+        $msg = "SecUre descargará Sysmon desde la web oficial de Microsoft (download.sysinternals.com), comprobará que está firmado por Microsoft y lo instalará con una configuración pensada para servidores.`n`nAl instalarlo aceptas la licencia de Sysinternals (https://learn.microsoft.com/sysinternals/license-terms).`n`nSi ya está instalado, solo se actualiza su configuración. ¿Continuar?"
+        if (-not (Confirm-SU $msg)) { return }
+        Invoke-SUBackground -BusyText 'Instalando Sysmon...' -ScriptBlock { Install-SUSysmon } -OnComplete {
+            param($r, $e)
+            if ($e) { Show-SUMessage "No se pudo instalar Sysmon:`n$e" -Icon Error } else { Show-SUMessage "$(@($r)[-1])`n`nEl motor empezará a vigilarlo en su próximo ciclo." }
+            Update-SUMalwareTab
+        }
+    })
+$sync.BtnSysmonUninstall.Add_Click({
+        if (-not (Confirm-SU '¿Desinstalar Sysmon? SecUre dejará de ver los procesos, inyecciones y accesos a LSASS que registra.')) { return }
+        Invoke-SUBackground -BusyText 'Desinstalando Sysmon...' -ScriptBlock { Uninstall-SUSysmon } -OnComplete { param($r, $e) if ($e) { Show-SUMessage $e -Icon Error } else { Set-SUStatus (@($r)[-1]) }; Update-SUMalwareTab }
+    })
+$sync.BtnPersistScan.Add_Click({ Update-SUPersistGrid })
+$sync.BtnPersistVt.Add_Click({
+        $sel = @($sync.PersistGrid.SelectedItems | Where-Object { $_.Path -and $_.Path -ne 'WMI' })
+        if ($sel.Count -eq 0) { Show-SUMessage 'Selecciona una o varias filas con archivo.'; return }
+        $paths = @($sel | ForEach-Object { $_.Path } | Select-Object -Unique)
+        Invoke-SUBackground -BusyText "Comprobando $($paths.Count) archivo(s) en VirusTotal..." -ArgumentList (, $paths) -ScriptBlock {
+            param($paths)
+            $out = @{}
+            foreach ($p in $paths) {
+                $r = Test-SUFileWithVt -Path $p -Source 'Comprobación manual' -Force
+                $out[$p] = if ($null -eq $r) { 'Límite de consultas: prueba en un minuto' } elseif ($r -is [string]) { switch ($r) { 'Gone' { 'El archivo no existe' } 'Excluded' { 'Proceso excluido' } default { $r } } } else { Get-SUVtVerdictText $r }
+            }
+            $out
+        } -OnComplete {
+            param($r, $e)
+            if ($e) { Show-SUMessage $e -Icon Warning; return }
+            $res = @($r)[-1]
+            foreach ($row in @($sync.PersistGrid.ItemsSource)) { if ($res.ContainsKey($row.Path)) { $row.VirusTotal = $res[$row.Path] } }
+            $sync.PersistGrid.Items.Refresh()
+            Update-SUMalwareTab
+        }
+    })
+$sync.BtnPersistVtWeb.Add_Click({
+        $r = $sync.PersistGrid.SelectedItem
+        if (-not $r -or -not $r.Sha256) { Show-SUMessage 'Selecciona una fila con archivo.'; return }
+        Start-Process "https://www.virustotal.com/gui/file/$($r.Sha256)"
+    })
+$sync.BtnPersistOpen.Add_Click({
+        $r = $sync.PersistGrid.SelectedItem
+        if (-not $r -or -not $r.Path -or -not (Test-Path -LiteralPath $r.Path)) { Show-SUMessage 'Selecciona una fila con un archivo que exista.'; return }
+        Start-Process explorer.exe "/select,`"$($r.Path)`""
+    })
+$sync.BtnPersistQuarantine.Add_Click({
+        $r = $sync.PersistGrid.SelectedItem
+        if (-not $r -or -not $r.Path -or $r.Path -eq 'WMI') { Show-SUMessage 'Selecciona una fila con archivo. Las suscripciones WMI se eliminan desde PowerShell (Get-CimInstance -Namespace root\subscription).'; return }
+        if (-not (Confirm-SU "Se detendrán los procesos de:`n$($r.Path)`n`nse bloqueará su acceso a la red, se desactivará su arranque automático y el archivo se moverá a la cuarentena de SecUre.`n`nSe puede deshacer desde Cuarentena. ¿Continuar?")) { return }
+        Invoke-SUBackground -BusyText 'Enviando a cuarentena...' -ArgumentList @($r.Path) -ScriptBlock {
+            param($path)
+            $info = Get-SUFileInfo -Path $path
+            if (-not $info) { throw 'El archivo no existe.' }
+            $why = Test-SUCriticalFile $info
+            if ($why) { throw "No se envía a cuarentena: $why." }
+            Invoke-SUWithBaselineDelta -Reason 'cuarentena manual desde SecUre' -Action {
+                Invoke-SUMalwareResponse -Info $info -Verdict ([pscustomobject]@{ Malicious = 0; Total = 0; Label = 'Manual' }) -Source 'Manual' -ForceAction 'Cuarentena'
+            }
+        } -OnComplete { param($res, $e) if ($e) { Show-SUMessage $e -Icon Warning } else { Set-SUStatus 'Enviado a cuarentena.' }; Update-SUMalwareTab; Update-SUPersistGrid }
+    })
+$sync.BtnQuarRefresh.Add_Click({ Update-SUMalwareTab })
+$sync.BtnQuarRestore.Add_Click({
+        $r = $sync.QuarGrid.SelectedItem
+        if (-not $r) { Show-SUMessage 'Selecciona un elemento de la cuarentena.'; return }
+        if (-not (Confirm-SU "¿Restaurar $($r.OriginalPath)?`n`nVolverá a su sitio, se reactivará su arranque y su conexión a la red, y SecUre lo considerará de confianza.")) { return }
+        Invoke-SUBackground -BusyText 'Restaurando...' -ArgumentList @($r.Sha256) -ScriptBlock { param($h) Invoke-SUWithBaselineDelta -Reason 'restauración de cuarentena' -Action { Restore-SUQuarantine -Sha256 $h } } -OnComplete { param($x, $e) if ($e) { Show-SUMessage $e -Icon Error } else { Set-SUStatus 'Restaurado.' }; Update-SUMalwareTab }
+    })
+$sync.BtnQuarDelete.Add_Click({
+        $r = $sync.QuarGrid.SelectedItem
+        if (-not $r) { Show-SUMessage 'Selecciona un elemento de la cuarentena.'; return }
+        if (-not (Confirm-SU "¿Eliminar definitivamente $($r.OriginalPath)?`n`nEl archivo se borrará y no se podrá recuperar.")) { return }
+        Invoke-SUBackground -BusyText 'Eliminando...' -ArgumentList @($r.Sha256) -ScriptBlock { param($h) Remove-SUQuarantineItem -Sha256 $h } -OnComplete { param($x, $e) if ($e) { Show-SUMessage $e -Icon Error }; Update-SUMalwareTab }
+    })
+
 # ------------------------------------ Arranque de la UI ----------------------------------
 $sync.MainTabs.Add_SelectionChanged({
         param($s, $e)
         if ($e.OriginalSource -ne $sync.MainTabs) { return }
-        switch ($sync.MainTabs.SelectedIndex) {
-            0 { Update-SUDashboard }
-            1 { Update-SUBlocksGrid }
-            4 { Update-SUWhitelistGrid }
-            5 { Update-SUIntegrityInfo }
-            7 { Update-SULogView }
+        switch ([string]$sync.MainTabs.SelectedItem.Header) {
+            'Panel' { Update-SUDashboard }
+            'Actividad' { if (-not $sync.ActRows) { Update-SUActivity } }
+            'Bloqueos de IP' { Update-SUBlocksGrid }
+            'Excepciones' { Update-SUWhitelistGrid }
+            'Integridad' { Update-SUIntegrityInfo }
+            'Malware' { Update-SUMalwareTab }
+            'Hardening' { Update-SUAuditLevelInfo }
+            'Registro' { Update-SULogView }
         }
     })
 

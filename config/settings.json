@@ -4,6 +4,29 @@
     "Enabled": true,
     "IntervalSeconds": 30
   },
+  "Realtime": {
+    "Enabled": true,
+    "FastScanSeconds": 10,
+    "IntegrityDelaySeconds": 20
+  },
+  "Malware": {
+    "VirusTotalEnabled": false,
+    "ScanNewProcesses": true,
+    "ScanPersistence": true,
+    "PersistenceMinutes": 60,
+    "UploadUnknown": false,
+    "MaxUploadMB": 32,
+    "SkipMicrosoftSigned": true,
+    "AlertDetections": 1,
+    "ActionDetections": 5,
+    "Action": "Cuarentena",
+    "RequestsPerMinute": 4,
+    "RequestsPerDay": 500,
+    "CacheDays": 7
+  },
+  "Sysmon": {
+    "Alerts": true
+  },
   "Firewall": {
     "BlockOutbound": false,
     "ProtectPrivateRanges": true,

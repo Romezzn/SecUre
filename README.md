@@ -19,6 +19,13 @@ El `secure.ps1` compilado es 100 % ASCII (las tildes van escapadas), así que fu
 
 | Módulo | Cómo funciona |
 |---|---|
+| **Tiempo real** | El motor se suscribe a los registros de eventos de Windows (Seguridad, Sistema, Firewall, Defender, Sysmon, RDP, SQL, OpenSSH): Windows le avisa en el momento y bloquea la fuerza bruta o lanza la alerta en 1-2 segundos. DDoS y escaneo de puertos cada 10 s. La vuelta de 30 s queda como red de seguridad. |
+| **Actividad** | Pestaña con todo lo ocurrido en castellano y sin códigos de evento: quién entró y desde dónde (con país), intentos fallidos agrupados por IP, cuentas y grupos, servicios y tareas nuevas, cambios de seguridad, Firewall, antivirus, reinicios y lo que ha hecho SecUre. Filtros por periodo, tipo, importancia y texto. |
+| **Informe de auditoría** | Informe HTML de un periodo (para imprimir o guardar como PDF): resumen, lo más grave, quién ha entrado, intentos fallidos por IP, cuentas, programas y servicios, cambios de seguridad, malware, IPs bloqueadas y alertas. |
+| **Nivel de auditoría** | Un selector (Básico / Recomendado / Completo) configura todas las subcategorías de auditoría de Windows y el tamaño del registro de seguridad. |
+| **Sysmon** | Instalación con un botón desde la web oficial de Microsoft (se verifica la firma) con una configuración propia para servidores. SecUre analiza sus eventos: servicios web o Office que abren consolas (web shells, macros), PowerShell ofuscado, lectura de la memoria de LSASS (robo de contraseñas), inyección de código, suscripciones WMI, procesos manipulados, controladores sin firma y cambios en el arranque. |
+| **Programas de arranque** | Analiza todos los sitios donde un programa puede arrancar solo: Run/RunOnce (máquina y cada usuario), carpetas Inicio, servicios y controladores, tareas programadas, Winlogon, IFEO y SilentProcessExit, AppInit/AppCert, paquetes LSA, monitores de impresión, netsh, Active Setup, BootExecute, AutoRun de cmd y suscripciones WMI. Calcula el riesgo (firma, carpeta, ubicación) y avisa de los nuevos de riesgo alto. |
+| **VirusTotal** | Comprueba la huella SHA256 de los programas que se ejecutan y de los de arranque (opcionalmente sube los desconocidos). Respuesta automática configurable a partir de N detecciones: avisar, detener (mata el proceso y sus hijos, lo aísla de la red y desactiva su arranque) o cuarentena (además mueve el archivo). Todo se puede restaurar. Nunca toca archivos de Windows firmados por Microsoft. Respeta el límite de la API gratuita (4/min, 500/día). La clave se guarda cifrada. |
 | **Bloqueo automático de IPs** | Reglas `SecUre-Block-In-NNN` del Firewall de Windows (1000 direcciones por regla), con expiración y **reincidencia** (tras N bloqueos → permanente). |
 | **Bloqueos existentes** | Detecta las IPs que ya estaban bloqueadas por otras reglas del Firewall (manuales, IPBan, RdpGuard...) y las muestra con su país y el motivo real (descripción de la regla + intentos fallidos encontrados en los registros). Al desbloquearlas desde SecUre se quitan también de esa regla. |
 | **País de origen** | Base IP → país sin conexión (ip-location-db, CC0), se descarga una vez y se actualiza cada 7 días; búsqueda en milisegundos. |
@@ -53,7 +60,7 @@ SecUre/
 - **GUI**: para configurar y ver el estado. Las tareas largas corren en runspaces para no congelar la ventana.
 - **Motor**: tarea programada `SecUre Engine` como **SYSTEM** que ejecuta `secure.ps1 -Engine` en bucle (cada 30 s por defecto),
   arranca con Windows y se relanza sola cada 5 minutos si muere.
-- **Datos**: `C:\ProgramData\SecUre\` (`config.json`, `whitelist.json`, `blocked.json`, `baseline.json`, `events.jsonl`, `logs\`).
+- **Datos**: `C:\ProgramData\SecUre\` (`config.json`, `whitelist.json`, `blocked.json`, `baseline.json`, `events.jsonl`, `virustotal.json`, `secrets.json` (clave cifrada, no se exporta), `quarantine\`, `logs\`).
   GUI y motor se coordinan con un mutex global.
 
 ## Uso
@@ -78,10 +85,11 @@ Línea de comandos:
 ## Primer arranque recomendado
 
 1. **Excepciones** → *Añadir mi(s) IP(s) de sesión RDP actual* y las IPs fijas de administración.
-2. **Hardening** → *Marcar recomendados* → *Aplicar* (activa la auditoría y el log del Firewall que la detección necesita).
+2. **Hardening** → *Nivel de auditoría: Recomendado* → *Aplicar nivel*, y luego *Marcar recomendados* → *Aplicar* (log del Firewall y resto de ajustes).
 3. **Panel** → *Instalar / actualizar motor*.
 4. **Integridad** → *Aceptar estado actual como línea base*.
-5. Opcional: **Países y listas** y **Ajustes → Notificaciones**.
+5. **Malware** → *Instalar Sysmon* y, si quieres VirusTotal, tu clave gratuita de virustotal.com.
+6. Opcional: **Países y listas** y **Ajustes → Notificaciones**.
 
 Si algo legítimo queda bloqueado: **Panel → EMERGENCIA: quitar todas las reglas** (detiene el motor y quita todas las reglas de SecUre, conservando las listas),
 o desde consola `Get-NetFirewallRule -Group SecUre | Remove-NetFirewallRule`.
@@ -92,4 +100,6 @@ o desde consola `Get-NetFirewallRule -Group SecUre | Remove-NetFirewallRule`.
   SecUre cubre inundaciones de conexiones desde pocas IPs.
 - La detección de escaneos depende del log de paquetes descartados del Firewall.
 - Las excepciones IPv6 no se recortan de los rangos IPv6 de países (sí de los IPv4).
+- La API gratuita de VirusTotal (4 consultas/min, 500/día) no está pensada para uso comercial; para empresas hace falta una clave de pago (sube los límites en `Malware`).
+- VirusTotal reconoce malware conocido por su huella; para lo nuevo o hecho a medida están Sysmon, las alertas de comportamiento y Defender.
 - Requiere Windows Server 2016 o posterior (PowerShell 5.1).

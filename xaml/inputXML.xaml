@@ -242,6 +242,45 @@
                 </Grid>
             </TabItem>
 
+            <!-- ================= ACTIVIDAD ================= -->
+            <TabItem Header="Actividad">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top">
+                        <TextBlock Text="Actividad del servidor" Style="{StaticResource H1}"/>
+                        <TextBlock Style="{StaticResource Hint}" Text="Todo lo que ha pasado, en lenguaje claro: quién ha entrado y desde dónde, intentos fallidos, cuentas y grupos, programas y servicios nuevos, cambios de seguridad, Firewall, antivirus y lo que ha hecho SecUre. Para ver más cosas sube el nivel de auditoría en Hardening o instala Sysmon en Malware."/>
+                        <WrapPanel>
+                            <ComboBox Name="ActRange" Width="150" SelectedIndex="1">
+                                <ComboBoxItem Content="Última hora" Tag="1"/>
+                                <ComboBoxItem Content="Últimas 24 horas" Tag="24"/>
+                                <ComboBoxItem Content="Últimos 7 días" Tag="168"/>
+                                <ComboBoxItem Content="Últimos 30 días" Tag="720"/>
+                            </ComboBox>
+                            <ComboBox Name="ActType" Width="190" SelectedIndex="0"/>
+                            <ComboBox Name="ActSev" Width="150" SelectedIndex="0">
+                                <ComboBoxItem Content="Toda la importancia"/>
+                                <ComboBoxItem Content="Atención y grave"/>
+                                <ComboBoxItem Content="Solo grave"/>
+                            </ComboBox>
+                            <Button Name="BtnActRefresh" Content="Buscar" Style="{StaticResource Primary}"/>
+                            <TextBox Name="ActFilter" Width="220" ToolTip="Filtrar por texto, usuario o IP"/>
+                            <TextBlock Name="ActCount" Style="{StaticResource Label}"/>
+                            <Button Name="BtnActReport" Content="Informe de auditoría..." ToolTip="Genera un informe HTML del periodo elegido (se puede imprimir o guardar como PDF)"/>
+                        </WrapPanel>
+                    </StackPanel>
+                    <TextBox Name="ActDetail" DockPanel.Dock="Bottom" Height="120" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Consolas" FontSize="12" VerticalScrollBarVisibility="Auto" Margin="0,8,0,0" ToolTip="Datos técnicos del evento seleccionado"/>
+                    <DataGrid Name="ActGrid">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Cuándo" Binding="{Binding TimeText}" Width="110"/>
+                            <DataGridTextColumn Header="Importancia" Binding="{Binding Sev}" Width="85"/>
+                            <DataGridTextColumn Header="Tipo" Binding="{Binding Type}" Width="140"/>
+                            <DataGridTextColumn Header="Qué ha pasado" Binding="{Binding Text}" Width="*"/>
+                            <DataGridTextColumn Header="IP" Binding="{Binding Ip}" Width="120"/>
+                            <DataGridTextColumn Header="Origen" Binding="{Binding Origin}" Width="130"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+
             <!-- ================= BLOQUEOS ================= -->
             <TabItem Header="Bloqueos de IP">
                 <DockPanel>
@@ -361,6 +400,16 @@
                     </WrapPanel>
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <StackPanel>
+                            <GroupBox Header="Tiempo real">
+                                <StackPanel>
+                                    <CheckBox Name="cfg_Realtime_Enabled" Content="Vigilar en tiempo real (Windows avisa al motor en el momento: bloqueo de fuerza bruta y alertas en 1-2 segundos)"/>
+                                    <WrapPanel>
+                                        <TextBlock Text="DDoS y escaneo de puertos cada" Style="{StaticResource Label}"/><TextBox Name="cfg_Realtime_FastScanSeconds" Width="50"/>
+                                        <TextBlock Text="segundos. Comprobar la integridad" Style="{StaticResource Label}"/><TextBox Name="cfg_Realtime_IntegrityDelaySeconds" Width="50"/>
+                                        <TextBlock Text="segundos después de un cambio de configuración." Style="{StaticResource Label}"/>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </GroupBox>
                             <GroupBox Header="Fuerza bruta (RDP, SMB, SQL Server, SSH, Kerberos...)">
                                 <StackPanel>
                                     <CheckBox Name="cfg_BruteForce_Enabled" Content="Activado"/>
@@ -501,12 +550,118 @@
                 </DockPanel>
             </TabItem>
 
+            <!-- ================= MALWARE ================= -->
+            <TabItem Header="Malware">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top">
+                        <TextBlock Text="Malware y programas de arranque" Style="{StaticResource H1}"/>
+                        <WrapPanel>
+                            <Border Background="{StaticResource Card}" CornerRadius="8" Padding="14" Margin="0,0,10,8" Width="420">
+                                <StackPanel>
+                                    <TextBlock Text="Sysmon (Microsoft Sysinternals)" FontWeight="SemiBold" FontSize="14"/>
+                                    <TextBlock Style="{StaticResource Hint}" Text="Registra cada programa que se ejecuta, conexiones de programas sospechosos, accesos a la memoria de contraseñas (LSASS), inyecciones de código, cambios en el arranque y WMI. SecUre lo vigila en tiempo real."/>
+                                    <TextBlock Name="SysmonStatus" Text="Comprobando..." Margin="0,2,0,6"/>
+                                    <WrapPanel>
+                                        <Button Name="BtnSysmonInstall" Content="Instalar / actualizar Sysmon" Style="{StaticResource Primary}"/>
+                                        <Button Name="BtnSysmonUninstall" Content="Desinstalar"/>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+                            <Border Background="{StaticResource Card}" CornerRadius="8" Padding="14" Margin="0,0,10,8" MinWidth="520">
+                                <StackPanel>
+                                    <TextBlock Text="VirusTotal" FontWeight="SemiBold" FontSize="14"/>
+                                    <TextBlock Style="{StaticResource Hint}" MaxWidth="640" Text="Comprueba la huella de cada ejecutable en más de 70 antivirus. Necesita una clave gratuita de virustotal.com (cuenta > API key). La versión gratuita permite 4 consultas por minuto y 500 al día, y no está pensada para uso comercial."/>
+                                    <WrapPanel>
+                                        <CheckBox Name="cfg_Malware_VirusTotalEnabled" Content="Activado"/>
+                                        <PasswordBox Name="VtKeyBox" Width="260" ToolTip="Clave de la API de VirusTotal (se guarda cifrada)"/>
+                                        <Button Name="BtnVtKeySave" Content="Guardar clave"/>
+                                        <Button Name="BtnVtKeyTest" Content="Probar"/>
+                                        <TextBlock Name="VtKeyStatus" Style="{StaticResource Label}"/>
+                                    </WrapPanel>
+                                    <WrapPanel>
+                                        <CheckBox Name="cfg_Malware_ScanNewProcesses" Content="Programas que se ejecutan"/>
+                                        <CheckBox Name="cfg_Malware_ScanPersistence" Content="Programas de arranque"/>
+                                        <CheckBox Name="cfg_Malware_SkipMicrosoftSigned" Content="Saltar archivos firmados por Microsoft"/>
+                                        <CheckBox Name="cfg_Malware_UploadUnknown" Content="Subir los desconocidos" ToolTip="Si VirusTotal no conoce el archivo, se sube para analizarlo. Lo que se sube queda disponible para la comunidad de seguridad: no lo actives si tus programas contienen datos privados."/>
+                                    </WrapPanel>
+                                    <WrapPanel>
+                                        <TextBlock Text="Avisar si lo detectan" Style="{StaticResource Label}"/><TextBox Name="cfg_Malware_AlertDetections" Width="40"/>
+                                        <TextBlock Text="antivirus; actuar si lo detectan" Style="{StaticResource Label}"/><TextBox Name="cfg_Malware_ActionDetections" Width="40"/>
+                                        <TextBlock Text="o más:" Style="{StaticResource Label}"/>
+                                        <ComboBox Name="cfg_Malware_Action" Width="130" ToolTip="Avisar: solo alerta. Detener: mata el proceso, lo aísla de la red y quita su arranque. Cuarentena: además mueve el archivo a la cuarentena.">
+                                            <ComboBoxItem Content="Avisar"/>
+                                            <ComboBoxItem Content="Detener"/>
+                                            <ComboBoxItem Content="Cuarentena"/>
+                                        </ComboBox>
+                                        <Button Name="BtnSaveMalware" Content="Guardar" Style="{StaticResource Primary}"/>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+                        </WrapPanel>
+                        <TextBlock Text="Programas que arrancan solos" FontWeight="SemiBold" FontSize="14" Margin="0,4,0,0"/>
+                        <TextBlock Style="{StaticResource Hint}" Text="Claves Run del registro, carpetas Inicio, servicios, controladores, tareas programadas, Winlogon, secuestros de programas (IFEO), AppInit, LSA, monitores de impresión, netsh, Active Setup y suscripciones WMI. Lo de riesgo alto es lo primero que hay que revisar."/>
+                        <WrapPanel>
+                            <Button Name="BtnPersistScan" Content="Analizar" Style="{StaticResource Primary}"/>
+                            <CheckBox Name="PersistShowMs" Content="Mostrar también los de Microsoft"/>
+                            <Button Name="BtnPersistVt" Content="Comprobar en VirusTotal"/>
+                            <Button Name="BtnPersistVtWeb" Content="Ver informe en VirusTotal"/>
+                            <Button Name="BtnPersistOpen" Content="Abrir carpeta"/>
+                            <Button Name="BtnPersistQuarantine" Content="Detener y enviar a cuarentena" Style="{StaticResource Danger}"/>
+                            <TextBlock Name="PersistCount" Style="{StaticResource Label}"/>
+                        </WrapPanel>
+                    </StackPanel>
+                    <StackPanel DockPanel.Dock="Bottom">
+                        <TextBlock Text="Cuarentena" FontWeight="SemiBold" FontSize="14" Margin="0,8,0,0"/>
+                        <WrapPanel>
+                            <Button Name="BtnQuarRestore" Content="Restaurar y permitir"/>
+                            <Button Name="BtnQuarDelete" Content="Eliminar definitivamente" Style="{StaticResource Danger}"/>
+                            <Button Name="BtnQuarRefresh" Content="Actualizar"/>
+                        </WrapPanel>
+                        <DataGrid Name="QuarGrid" Height="140">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Fecha" Binding="{Binding Date}" Width="115"/>
+                                <DataGridTextColumn Header="Estado" Binding="{Binding State}" Width="150"/>
+                                <DataGridTextColumn Header="Detecciones" Binding="{Binding Detections}" Width="85"/>
+                                <DataGridTextColumn Header="Amenaza" Binding="{Binding Label}" Width="170"/>
+                                <DataGridTextColumn Header="Archivo original" Binding="{Binding OriginalPath}" Width="*"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </StackPanel>
+                    <DataGrid Name="PersistGrid">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Riesgo" Binding="{Binding Risk}" Width="60"/>
+                            <DataGridTextColumn Header="Tipo" Binding="{Binding Kind}" Width="170"/>
+                            <DataGridTextColumn Header="Nombre" Binding="{Binding Name}" Width="170"/>
+                            <DataGridTextColumn Header="Firma" Binding="{Binding Signer}" Width="150"/>
+                            <DataGridTextColumn Header="VirusTotal" Binding="{Binding VirusTotal}" Width="150"/>
+                            <DataGridTextColumn Header="Archivo" Binding="{Binding Path}" Width="*"/>
+                            <DataGridTextColumn Header="Motivo" Binding="{Binding Why}" Width="220"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+
             <!-- ================= HARDENING ================= -->
             <TabItem Header="Hardening">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Top">
                         <TextBlock Text="Endurecimiento del sistema" Style="{StaticResource H1}"/>
-                        <TextBlock Style="{StaticResource Hint}" Text="Marca los ajustes y pulsa Aplicar. Pasa el ratón por encima para ver la descripción. Los dos ajustes de auditoría y el log del Firewall son necesarios para que la detección funcione."/>
+                        <Border Background="{StaticResource Card}" CornerRadius="8" Padding="14" Margin="0,4,0,10">
+                            <StackPanel>
+                                <WrapPanel>
+                                    <TextBlock Text="Nivel de auditoría:" FontWeight="SemiBold" Style="{StaticResource Label}"/>
+                                    <ComboBox Name="AuditLevelBox" Width="150" SelectedIndex="1">
+                                        <ComboBoxItem Content="Básico"/>
+                                        <ComboBoxItem Content="Recomendado"/>
+                                        <ComboBoxItem Content="Completo"/>
+                                    </ComboBox>
+                                    <Button Name="BtnAuditLevelApply" Content="Aplicar nivel" Style="{StaticResource Primary}"/>
+                                    <TextBlock Name="AuditLevelCurrent" Style="{StaticResource Label}"/>
+                                </WrapPanel>
+                                <TextBlock Name="AuditLevelText" Style="{StaticResource Hint}"/>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Style="{StaticResource Hint}" Text="Marca los ajustes y pulsa Aplicar. Pasa el ratón por encima para ver la descripción. Los dos ajustes de auditoría y el log del Firewall son necesarios para que la detección funcione (el nivel de auditoría Recomendado ya incluye los dos)."/>
                         <WrapPanel>
                             <Button Name="BtnTweaksRecommended" Content="Marcar recomendados"/>
                             <Button Name="BtnTweaksNone" Content="Desmarcar todo"/>

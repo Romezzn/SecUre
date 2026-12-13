@@ -120,7 +120,10 @@ function Get-SUSlowTasks {
     $cfg = Get-SUConfig
     $now = Get-Date
     $due = @()
-    if ($cfg.Integrity.Enabled -and ($now - (Get-SUStateDate 'LastIntegrity')).TotalMinutes -ge [int]$cfg.Integrity.IntervalMinutes) { $due += 'Integridad' }
+    $lastInt = Get-SUStateDate 'LastIntegrity'
+    if ($cfg.Integrity.Enabled -and (($now - $lastInt).TotalMinutes -ge [int]$cfg.Integrity.IntervalMinutes -or (Get-SUStateDate 'IntegrityRequested') -gt $lastInt)) { $due += 'Integridad' }
+    $lastPer = Get-SUStateDate 'LastPersistenceScan'
+    if (($now - $lastPer).TotalMinutes -ge [Math]::Max(5, [int]$cfg.Malware.PersistenceMinutes) -or (Get-SUStateDate 'PersistenceRequested') -gt $lastPer) { $due += 'Persistencia' }
     if ($cfg.Geo.Enabled -and ($now - (Get-SUStateDate 'LastGeoUpdate')).TotalHours -ge [int]$cfg.Geo.RefreshHours) { $due += 'Geobloqueo' }
     if ($cfg.Feeds.Enabled -and ($now - (Get-SUStateDate 'LastFeedUpdate')).TotalHours -ge [int]$cfg.Feeds.RefreshHours) { $due += 'Listas' }
     if (($now - (Get-SUStateDate 'LastExternalSync')).TotalMinutes -ge [Math]::Max(5, [int]$cfg.Firewall.ExistingRulesMinutes)) { $due += 'Existentes' }
@@ -134,6 +137,7 @@ function Invoke-SUSlowTasks {
         switch ($t) {
             'Integridad' { $r.Integridad = @(Invoke-SUStep 'Integridad' { Invoke-SUIntegrityCheck } | Where-Object { $_ }).Count }
             'Geobloqueo' { Invoke-SUStep 'Geobloqueo' { Update-SUGeoRules } | Out-Null }
+            'Persistencia' { $r.Persistencia = Invoke-SUStep 'Ubicaciones de arranque' { Invoke-SUPersistenceScan } }
             'Listas' { Invoke-SUStep 'Listas de reputación' { Update-SUFeedRules } | Out-Null }
             'Existentes' {
                 # Base IP->país (se descarga/actualiza aquí, no en la detección), IPs ya bloqueadas por otras reglas y país/detalle
@@ -156,7 +160,11 @@ function Update-SUSlowJob {
             Write-SULog "Tareas en segundo plano ($($job.Name)) atascadas más de 30 min: se cancelan." -Level Error
             try { $job.PS.Stop() } catch {}
         } else {
-            try { [void]$job.PS.EndInvoke($job.Handle) } catch { Write-SULog "Error en segundo plano ($($job.Name)): $($_.Exception.Message)" -Level Error }
+            try {
+                $res = @($job.PS.EndInvoke($job.Handle))[-1]
+                # Los archivos de arranque se encolan para VirusTotal aquí, en el hilo del motor (la cola no es compartida)
+                if ($res -and $res.Contains('Persistencia') -and $res.Persistencia) { foreach ($p in @($res.Persistencia.Paths)) { Add-SUVtQueue -Path $p.Path -Source $p.Source } }
+            } catch { Write-SULog "Error en segundo plano ($($job.Name)): $($_.Exception.Message)" -Level Error }
         }
         Stop-SURunspaceJob $job
         $sync.SlowJob = $null
@@ -184,12 +192,16 @@ function Invoke-SUEngineCycle {
     $r.DDoS = Invoke-SUStep 'DDoS' { Invoke-SUDdosScan }
     $r.Escaneo = Invoke-SUStep 'Escaneo de puertos' { Invoke-SUPortScanScan }
     $r.Intrusion = Invoke-SUStep 'Intrusión' { Invoke-SUIntrusionScan }
+    if ((Get-SUSysmonStatus).Running) { $r.Sysmon = Invoke-SUStep 'Sysmon' { Invoke-SUSysmonScan } }
+    $r.Procesos = Invoke-SUStep 'Procesos nuevos' { Invoke-SUProcessSweep }
     if ($sync.Mode -eq 'Engine') {
         Invoke-SUStep 'Tareas en segundo plano' { Update-SUSlowJob } | Out-Null
     } else {
         # Ciclo lanzado a mano desde la ventana o -RunOnce: todo en este mismo hilo
         $slow = Invoke-SUSlowTasks -Tasks @(Get-SUSlowTasks)
         foreach ($k in $slow.Keys) { $r[$k] = $slow[$k] }
+        if ($slow.Contains('Persistencia') -and $slow.Persistencia) { foreach ($p in @($slow.Persistencia.Paths)) { Add-SUVtQueue -Path $p.Path -Source $p.Source } }
+        Invoke-SUVtQueue -MaxSeconds 20 | Out-Null
     }
     Invoke-SUStep 'Salud de reglas' { Test-SURuleHealth } | Out-Null
     Invoke-SUStep 'Mantenimiento' { Limit-SUEventsFile } | Out-Null
@@ -215,9 +227,18 @@ function Start-SUEngine {
             } else {
                 Update-SUState @{ Heartbeat = (Get-SUNowText) }
             }
-            Start-Sleep -Seconds ([Math]::Max(10, [int]$cfg.Engine.IntervalSeconds))
+            $until = (Get-Date).AddSeconds([Math]::Max(10, [int]$cfg.Engine.IntervalSeconds))
+            $rt = 0
+            if ($cfg.Engine.Enabled) { try { $rt = Update-SURealtime } catch { Write-SULog "Tiempo real: $($_.Exception.Message)" -Level Error } }
+            if ($rt -gt 0) {
+                # Entre vuelta y vuelta se atienden los eventos en el momento en que llegan
+                try { Wait-SURealtime -Until $until } catch { Write-SULog "Error en tiempo real: $($_.Exception.Message)" -Level Error; Start-Sleep -Seconds 5 }
+            } else {
+                Start-Sleep -Seconds ([Math]::Max(1, [int]($until - (Get-Date)).TotalSeconds))
+            }
         }
     } finally {
+        Stop-SURealtime
         $engineMutex.ReleaseMutex(); $engineMutex.Dispose()
     }
 }

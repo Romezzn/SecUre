@@ -98,23 +98,29 @@ function Test-SUAuditTweak {
     return $true
 }
 
-function Invoke-SUTweaks {
-    # Aplica/deshace varios ajustes y lleva a la linea base de integridad solo lo que ellos cambian,
-    # para que SecUre no se alerte de sus propios cambios
-    param([Parameter(Mandatory)][string[]]$Keys, [switch]$Undo)
-    $cats = @('FirewallProfiles', 'LocalUsers', 'Services', 'SecurityRegistry', 'AuditPolicy', 'Defender')
-    $haveBase = Test-Path (Get-SUPath 'Baseline')
-    $before = $null
-    if ($haveBase) { try { $before = Get-SUSystemSnapshot -Categories $cats } catch {} }
-    $errs = @()
-    foreach ($k in $Keys) { try { Invoke-SUTweak -Key $k -Undo:$Undo } catch { $errs += "$k : $($_.Exception.Message)" } }
-    if ($before) {
-        try {
-            $after = Get-SUSystemSnapshot -Categories $cats
-            $verb = if ($Undo) { 'deshechos' } else { 'aplicados' }
-            Update-SUBaselineDelta -Before $before -After $after -Reason "ajustes de hardening $verb desde SecUre" | Out-Null
-        } catch { Write-SULog "No se pudo actualizar la linea base tras los ajustes: $($_.Exception.Message)" -Level Warning }
+function Invoke-SUWithBaselineDelta {
+    # Ejecuta un cambio hecho por SecUre y lleva a la línea base de integridad solo lo que ese cambio modifica,
+    # para que SecUre no se alerte de sus propios cambios. Devuelve la salida de Action.
+    param([Parameter(Mandatory)][scriptblock]$Action, [string]$Reason = 'cambio hecho por SecUre')
+    $baseCats = @('FirewallProfiles', 'LocalUsers', 'Services', 'SecurityRegistry', 'AuditPolicy', 'Defender', 'ScheduledTasks', 'Autoruns')
+    $snapBefore = $null
+    if (Test-Path (Get-SUPath 'Baseline')) { try { $snapBefore = Get-SUSystemSnapshot -Categories $baseCats } catch {} }
+    try { & $Action }
+    finally {
+        if ($snapBefore) {
+            try { Update-SUBaselineDelta -Before $snapBefore -After (Get-SUSystemSnapshot -Categories $baseCats) -Reason $Reason | Out-Null }
+            catch { Write-SULog "No se pudo actualizar la línea base: $($_.Exception.Message)" -Level Warning }
+        }
     }
+}
+
+function Invoke-SUTweaks {
+    # Aplica/deshace varios ajustes sin que integridad los tome por cambios no autorizados
+    param([Parameter(Mandatory)][string[]]$Keys, [switch]$Undo)
+    $verb = if ($Undo) { 'deshechos' } else { 'aplicados' }
+    $errs = @(Invoke-SUWithBaselineDelta -Reason "ajustes de hardening $verb desde SecUre" -Action {
+            foreach ($k in $Keys) { try { Invoke-SUTweak -Key $k -Undo:$Undo | Out-Null } catch { "$k : $($_.Exception.Message)" } }
+        } | Where-Object { $_ -is [string] })
     return , $errs
 }
 

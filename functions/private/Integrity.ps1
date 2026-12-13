@@ -47,15 +47,8 @@ function Get-SUSystemSnapshot {
                 '{0}{1}|Deshabilitada={2}|Usuario={3}|{4}' -f $_.TaskPath, $_.TaskName, ([string]$_.State -eq 'Disabled'), $usr, $acts })
     }
     if ($cats -contains 'Autoruns') {
-        $list = @()
-        foreach ($k in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce',
-            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\RunOnce') {
-            $item = Get-ItemProperty -Path $k -ErrorAction SilentlyContinue
-            if ($item) { foreach ($p in $item.PSObject.Properties) { if ($p.Name -notlike 'PS*') { $list += "$k\$($p.Name)|$($p.Value)" } } }
-        }
-        $startup = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\StartUp'
-        $list += @(Get-ChildItem $startup -File -ErrorAction SilentlyContinue | ForEach-Object { "Inicio\$($_.Name)|$($_.Length)" })
-        $s.Autoruns = $list
+        # Todas las ubicaciones de arranque salvo servicios y tareas (que tienen su propia categoría)
+        $s.Autoruns = @(Get-SUPersistenceItems -NoServices -NoTasks | ForEach-Object { '{0}\{1}|{2}|{3}' -f $_.Location, $_.Name, $_.Kind, $_.Command })
     }
     if ($cats -contains 'HostsFile') {
         $h = "$env:SystemRoot\System32\drivers\etc\hosts"
@@ -104,7 +97,7 @@ function Get-SUSystemSnapshot {
 
 function New-SUBaseline {
     $snap = Get-SUSystemSnapshot
-    $obj = [ordered]@{ Created = (Get-SUNowText); Computer = $env:COMPUTERNAME; Categories = $snap }
+    $obj = [ordered]@{ Created = (Get-SUNowText); Computer = $env:COMPUTERNAME; AutorunsV2 = $true; Categories = $snap }
     Write-SUJson -Path (Get-SUPath 'Baseline') -Object $obj
     Update-SUState @{ IntegrityDiffHash = ''; LastIntegrity = (Get-SUNowText) }
     Write-SULog 'Línea base de integridad creada/actualizada.'
@@ -182,6 +175,13 @@ function Compare-SUBaseline {
     $base = Read-SUJson -Path (Get-SUPath 'Baseline')
     if (-not $base) { return $null }
     $cur = Get-SUSystemSnapshot
+    if (-not $base.PSObject.Properties['AutorunsV2'] -and $cur.Contains('Autoruns') -and $base.Categories.PSObject.Properties['Autoruns']) {
+        # La categoría Autoruns ahora cubre muchas más ubicaciones: se adopta el estado actual sin avisar una sola vez
+        $base.Categories.Autoruns = @($cur.Autoruns)
+        $base | Add-Member -NotePropertyName AutorunsV2 -NotePropertyValue $true -Force
+        Write-SUJson -Path (Get-SUPath 'Baseline') -Object $base
+        Write-SULog 'Línea base: la categoría Autoruns se ha ampliado a todas las ubicaciones de arranque.'
+    }
     $diffs = New-Object System.Collections.Generic.List[object]
     foreach ($cat in $cur.Keys) {
         $prop = $base.Categories.PSObject.Properties[$cat]

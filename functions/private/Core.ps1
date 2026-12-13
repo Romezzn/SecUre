@@ -19,6 +19,10 @@ function Get-SUPath {
         'Geo'       { return (Join-Path $base 'geo') }
         'Feeds'     { return (Join-Path $base 'feeds') }
         'Bin'       { return (Join-Path $base 'bin') }
+        'Secrets'   { return (Join-Path $base 'secrets.json') }
+        'VtCache'   { return (Join-Path $base 'virustotal.json') }
+        'Quarantine' { return (Join-Path $base 'quarantine') }
+        'QuarantineIndex' { return (Join-Path $base 'quarantine\index.json') }
         default     { throw "Ruta desconocida: $Name" }
     }
 }
@@ -230,7 +234,7 @@ function Get-SUStateDate {
 }
 
 function Initialize-SUEnvironment {
-    foreach ($d in 'Root', 'Geo', 'Feeds', 'Bin', 'LogDir') {
+    foreach ($d in 'Root', 'Geo', 'Feeds', 'Bin', 'LogDir', 'Quarantine') {
         $p = Get-SUPath $d
         if (-not (Test-Path $p)) { New-Item -ItemType Directory -Path $p -Force | Out-Null }
     }

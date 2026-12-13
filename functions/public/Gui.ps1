@@ -493,3 +493,82 @@ function Invoke-SURebuildListRules {
         "$a`n$b"
     } -OnComplete { param($r, $e) Update-SUDashboard; if ($r) { Set-SUStatus ((@($r) -join ' ') -replace "`n", ' | ') } }
 }
+
+# ------------------------------------------ Actividad ------------------------------------------
+
+function Update-SUActivity {
+    # Busca la actividad del periodo y tipo elegidos (en segundo plano) y la muestra
+    $hours = [int]$sync.ActRange.SelectedItem.Tag
+    $type = [string]$sync.ActType.SelectedItem
+    $sync.ActQuery = @{ Hours = $hours; Types = $(if ($type -and $type -ne 'Todos los tipos') { @($type) } else { $null }) }
+    $sync.ActCount.Text = 'Buscando...'
+    Invoke-SURefresh -Name 'Activity' -Data {
+        $q = $sync.ActQuery
+        Get-SUActivity -Start (Get-Date).AddHours(-$q.Hours) -End (Get-Date) -Types $q.Types
+    } -Apply {
+        param($rows)
+        $sync.ActRows = @($rows)
+        Show-SUActivityRows
+    }
+}
+
+function Show-SUActivityRows {
+    # Filtro instantáneo por texto e importancia sobre lo ya cargado
+    $rows = @($sync.ActRows)
+    $f = $sync.ActFilter.Text.Trim()
+    $sevIdx = $sync.ActSev.SelectedIndex
+    $shown = @($rows | Where-Object {
+            ($sevIdx -eq 0 -or ($sevIdx -eq 1 -and $_.Sev -ne 'Normal') -or ($sevIdx -eq 2 -and $_.Sev -eq 'Grave')) -and
+            (-not $f -or $_.Text -like "*$f*" -or $_.Ip -like "*$f*" -or $_.User -like "*$f*" -or $_.Origin -like "*$f*")
+        })
+    $sync.ActGrid.ItemsSource = $shown
+    $sync.ActCount.Text = if ($shown.Count -eq $rows.Count) { "$($rows.Count) eventos" } else { "$($shown.Count) de $($rows.Count) eventos" }
+    $sync.ActDetail.Text = ''
+}
+
+# ------------------------------------- Nivel de auditoría -------------------------------------
+
+function Update-SUAuditLevelInfo {
+    $name = [string]$sync.AuditLevelBox.SelectedItem.Content
+    if ($name) { $sync.AuditLevelText.Text = (Get-SUAuditLevels)[$name].Text }
+    Invoke-SURefresh -Name 'AuditLevel' -Data { Get-SUCurrentAuditLevel } -Apply {
+        param($cur)
+        $sync.AuditLevelCurrent.Text = if ($cur) { "Nivel actual: $cur" } else { 'Nivel actual: desconocido (hace falta ejecutar como administrador)' }
+    }
+}
+
+# ------------------------------------------- Malware -------------------------------------------
+
+function Update-SUMalwareTab {
+    Invoke-SURefresh -Name 'Malware' -Data {
+        @{ Sysmon = (Get-SUSysmonStatus); HasKey = [bool](Get-SUVtApiKey); Quarantine = @(Get-SUQuarantine) }
+    } -Apply {
+        param($d)
+        $sync.SysmonStatus.Text = $d.Sysmon.Text
+        $sync.SysmonStatus.Foreground = if ($d.Sysmon.Running) { '#4ADE80' } else { '#FBBF24' }
+        $sync.BtnSysmonUninstall.IsEnabled = [bool]$d.Sysmon.Installed
+        $sync.VtKeyStatus.Text = if ($d.HasKey) { 'Clave guardada' } else { 'Sin clave' }
+        $sync.QuarGrid.ItemsSource = @($d.Quarantine | ForEach-Object {
+                [pscustomobject]@{
+                    Sha256 = $_.Sha256; Date = (ConvertTo-SUDateText $_.Date); Detections = $_.Detections; Label = $_.Label; OriginalPath = $_.OriginalPath
+                    State = $(if ($_.QuarantinePath) { 'En cuarentena' } else { 'Detenido y aislado' })
+                }
+            })
+    }
+}
+
+function Update-SUPersistGrid {
+    $show = [bool]$sync.PersistShowMs.IsChecked
+    Invoke-SUBackground -BusyText 'Analizando programas de arranque (la primera vez tarda un poco)...' -ArgumentList @($show) -ScriptBlock {
+        param($show)
+        Get-SUPersistenceReport -IncludeMicrosoft:$show
+    } -OnComplete {
+        param($r, $e)
+        if ($e) { Show-SUMessage $e -Icon Error; return }
+        $rows = @($r | ForEach-Object { $_ })
+        $sync.PersistGrid.ItemsSource = $rows
+        $hi = @($rows | Where-Object { $_.Risk -eq 'Alto' }).Count
+        $mid = @($rows | Where-Object { $_.Risk -eq 'Medio' }).Count
+        $sync.PersistCount.Text = "$($rows.Count) entradas: $hi de riesgo alto, $mid medio"
+    }
+}
