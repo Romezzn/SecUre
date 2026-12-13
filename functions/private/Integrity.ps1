@@ -335,10 +335,18 @@ function Invoke-SUIntegrityCheck {
 
     $hashSrc = ($diffs | ForEach-Object { "$($_.Category)|$($_.Change)|$($_.Detail)" }) -join "`n"
     $hash = if ($hashSrc) { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($hashSrc))) } else { '' }
-    $prev = [string](Get-SUState).IntegrityDiffHash
-    if ($diffs.Count -gt 0 -and $hash -ne $prev) {
+    # Solo se avisa de los cambios NUEVOS: los ya avisados que siguen pendientes no se repiten en cada comprobación
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $keyOf = { param($d) [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes("$($d.Category)|$($d.Change)|$($d.Item)|$($d.Detail)"))).Replace('-', '').Substring(0, 20) }
+    $st0 = Get-SUState
+    $prev = [string]$st0.IntegrityDiffHash
+    $alerted = New-Object 'System.Collections.Generic.HashSet[string]'
+    if ($st0.PSObject.Properties['IntegrityAlerted']) { foreach ($k in @($st0.IntegrityAlerted)) { if ($k) { [void]$alerted.Add([string]$k) } } }
+    elseif ($hash -and $hash -eq $prev) { foreach ($d in $diffs) { [void]$alerted.Add((& $keyOf $d)) } }   # versión anterior: ya se avisó de todo esto
+    $newDiffs = @($diffs | Where-Object { -not $alerted.Contains((& $keyOf $_)) })
+    if ($newDiffs.Count -gt 0) {
         $critical = @('FirewallProfiles', 'LocalAdmins', 'Defender', 'AuditPolicy', 'SecurityRegistry', 'HostsFile')
-        $byCat = $diffs | Group-Object Category
+        $byCat = $newDiffs | Group-Object Category
         foreach ($g in $byCat) {
             $sev = if ($critical -contains $g.Name) { 'Critical' } else { 'Warning' }
             $lines = @($g.Group | Select-Object -First 8 | ForEach-Object { "[$($_.Change)] $($_.Detail)" })
@@ -359,6 +367,8 @@ function Invoke-SUIntegrityCheck {
                 'ListeningPorts' { 'Un puerto nuevo en escucha puede ser un servicio expuesto o una puerta trasera.' }
                 default { 'La configuración ya no coincide con la línea base aprobada.' }
             }
+            $pending = @($diffs | Where-Object { $_.Category -eq $g.Name }).Count - $g.Count
+            if ($pending -gt 0) { $lines += "(además siguen pendientes $pending cambio(s) de $($g.Name) ya avisados antes)" }
             Send-SUAlert -Severity $sev -Category 'Integridad' -Title "Cambios detectados en $($g.Name) ($($g.Count))" -Message ($lines -join "`n") `
                 -Summary (Get-SUShortText "$kinds en $($g.Name): $items$(if ($authors[$g.Name] -and $authors[$g.Name].Short -ne 'desconocido') { " - autor: $($authors[$g.Name].Short)" })") -Details ([ordered]@{
                     Que           = "La configuración de $($g.Name) ha cambiado respecto a la línea base: $kinds."
@@ -373,6 +383,8 @@ function Invoke-SUIntegrityCheck {
         }
     }
     $state.IntegrityDiffHash = $hash
+    # Se guardan los pendientes de ahora: si uno se resuelve y vuelve a aparecer, se avisa otra vez
+    $state.IntegrityAlerted = @($diffs | ForEach-Object { & $keyOf $_ })
     $state.IntegrityDiffCount = $diffs.Count
     Update-SUState $state
     return , $diffs

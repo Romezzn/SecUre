@@ -321,6 +321,9 @@ function Invoke-SUSysmonScan {
                 }
             }
             { $_ -in 12, 13, 14 } {
+                # Copias del registro montadas desde una imagen (HKLM\{GUID}\..., p. ej. dismhost.exe al actualizar
+                # el entorno de recuperación de Windows): no son el arranque real del sistema
+                if ([string]$v.TargetObject -match '^HKLM\\\{[0-9A-Fa-f-]{36}\}\\' -or [string]$v.Details -match '\$WinREAgent') { $n--; continue }
                 $target = Resolve-SUCommandPath ([string]$v.Details)
                 if ($target) { Add-SUVtQueue -Path $target -Source 'Punto de arranque (Sysmon)' }
                 if ($img -match '(?i)\\Windows\\(System32|servicing|WinSxS)\\|\\msiexec\.exe$|TrustedInstaller') { continue }
