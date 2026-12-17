@@ -238,6 +238,7 @@ $sync.CountryFilter.Add_TextChanged({
         }
     })
 $sync.BtnCountriesNone.Add_Click({ foreach ($cb in $sync.CountryPanel.Children) { $cb.IsChecked = $false }; Update-SUGeoSelectedText })
+$sync.cfg_Geo_Enabled.Add_Click({ Update-SUGeoSelectedText })
 $sync.BtnApplyGeo.Add_Click({
         $sel = @($sync.CountryPanel.Children | Where-Object { $_.IsChecked } | ForEach-Object { $_.Tag })
         if ($sync.cfg_Geo_Enabled.IsChecked -and $sel.Count -gt 0) {
@@ -250,8 +251,8 @@ $sync.BtnApplyGeo.Add_Click({
             if (-not (Confirm-SU $warn)) { return }
         }
         if (-not (Save-SUUiConfig)) { return }
-        Invoke-SUBackground -BusyText 'Descargando rangos de países y creando reglas (puede tardar unos minutos)...' -ScriptBlock { Update-SUGeoRules } -OnComplete {
-            param($r, $e) if (-not $e) { Show-SUMessage (@($r)[-1]) }; Update-SUDashboard
+        Invoke-SUBackground -BusyText 'Aplicando los cambios de países (solo los nuevos o desmarcados)...' -ScriptBlock { Update-SUGeoRules } -OnComplete {
+            param($r, $e) if (-not $e) { Show-SUMessage (@($r)[-1]) }; Update-SUGeoSelectedText; Update-SUDashboard
         }
     })
 $sync.BtnApplyFeeds.Add_Click({
@@ -436,7 +437,7 @@ $sync.BtnImportConfig.Add_Click({
         }
         Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
         Sync-SUConfigToUi; Update-SUBlocksGrid; Update-SUWhitelistGrid
-        Invoke-SUBackground -BusyText 'Aplicando la configuración importada...' -ScriptBlock { Sync-SUBlockRules | Out-Null; Update-SUGeoRules; Update-SUFeedRules } -OnComplete { param($r, $e) Update-SUDashboard; Show-SUMessage 'Configuración importada y aplicada.' }
+        Invoke-SUBackground -BusyText 'Aplicando la configuración importada...' -ScriptBlock { Sync-SUBlockRules | Out-Null; Update-SUGeoRules; Update-SUFeedRules } -OnComplete { param($r, $e) Update-SUGeoSelectedText; Update-SUDashboard; Show-SUMessage 'Configuración importada y aplicada.' }
     })
 
 # ------------------------------------------ Actividad ------------------------------------------

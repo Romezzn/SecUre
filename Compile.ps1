@@ -74,14 +74,14 @@ $sb = New-Object Text.StringBuilder
 [void]$sb.AppendLine((Read-Src (Join-Path $root 'scripts\start.ps1')).Replace('#{replaceme}', $version))
 
 # 2. Funciones
-foreach ($f in (Get-ChildItem (Join-Path $root 'functions') -Recurse -Filter '*.ps1' | Sort-Object FullName)) {
+foreach ($f in (Get-ChildItem -LiteralPath (Join-Path $root 'functions') -Recurse -Filter '*.ps1' | Sort-Object FullName)) {
     [void]$sb.AppendLine("#region $($f.FullName.Substring($root.Length + 1))")
     [void]$sb.AppendLine((Read-Src $f.FullName))
     [void]$sb.AppendLine('#endregion')
 }
 
 # 3. Configuracion JSON embebida (validada y escapada a \uXXXX)
-foreach ($j in (Get-ChildItem (Join-Path $root 'config') -Filter '*.json')) {
+foreach ($j in (Get-ChildItem -LiteralPath (Join-Path $root 'config') -Filter '*.json')) {
     $txt = Read-Src $j.FullName
     $null = $txt | ConvertFrom-Json
     $txt = Get-CharEscaped $txt.TrimEnd() '\u{0:x4}'
@@ -113,6 +113,6 @@ if ($errors.Count) {
     $errors | ForEach-Object { Write-Host ("Linea {0}: {1}" -f $_.Extent.StartLineNumber, $_.Message) -ForegroundColor Red }
     throw "Errores de sintaxis en $Output"
 }
-Write-Host "Compilado $Output (version $version, $([Math]::Round((Get-Item $outPath).Length / 1KB)) KB, ASCII)" -ForegroundColor Green
+Write-Host "Compilado $Output (version $version, $([Math]::Round((Get-Item -LiteralPath $outPath).Length / 1KB)) KB, ASCII)" -ForegroundColor Green
 
 if ($Run) { & $outPath }

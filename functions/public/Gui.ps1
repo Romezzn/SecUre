@@ -325,8 +325,45 @@ function Save-SUTweakSelection {
 }
 
 function Update-SUGeoSelectedText {
-    $sel = @($sync.CountryPanel.Children | Where-Object { $_.IsChecked } | ForEach-Object { $_.Tag })
-    $sync.GeoSelectedText.Text = if ($sel.Count) { "Seleccionados ($($sel.Count)): $($sel -join ', ')" } else { 'Ningún país seleccionado.' }
+    # Estado de cada país: aplicado, pendiente de aplicar o se quitará al aplicar
+    $applied = @{}
+    try { $applied = Get-SUGeoApplied } catch {}
+    $geoOn = [bool]$sync.cfg_Geo_Enabled.IsChecked
+    $ok = @(); $pend = @(); $drop = @()
+    foreach ($cb in $sync.CountryPanel.Children) {
+        $cc = [string]$cb.Tag
+        if (-not $sync.CountryLabels) { $sync.CountryLabels = @{} }
+        if (-not $sync.CountryLabels.ContainsKey($cc)) { $sync.CountryLabels[$cc] = [string]$cb.Content }
+        $label = $sync.CountryLabels[$cc]
+        $isApplied = $applied.ContainsKey($cc)
+        $want = [bool]$cb.IsChecked -and $geoOn
+        if ($want -and $isApplied) {
+            $ok += $cc
+            $n = [int]$applied[$cc].Count
+            $cb.Content = "$label - aplicado"
+            $cb.Foreground = [Windows.Media.Brushes]::LightGreen
+            $cb.ToolTip = "Bloqueado desde $(ConvertTo-SUDateText ([string]$applied[$cc].Time))$(if ($n -gt 0) { " ($n rangos)" }). Al aplicar no se vuelve a tocar."
+        } elseif ($want) {
+            $pend += $cc
+            $cb.Content = "$label - pendiente"
+            $cb.Foreground = [Windows.Media.Brushes]::Orange
+            $cb.ToolTip = 'Se bloqueará al pulsar "Guardar y aplicar".'
+        } elseif ($isApplied) {
+            $drop += $cc
+            $cb.Content = "$label - se quitará"
+            $cb.Foreground = [Windows.Media.Brushes]::IndianRed
+            $cb.ToolTip = 'Está bloqueado: al pulsar "Guardar y aplicar" se quitan solo sus reglas.'
+        } else {
+            $cb.Content = $label
+            $cb.ClearValue([Windows.Controls.Control]::ForegroundProperty)
+            $cb.ToolTip = $null
+        }
+    }
+    $t = @()
+    if ($ok) { $t += "Aplicados ($($ok.Count)): $($ok -join ', ')" }
+    if ($pend) { $t += "Pendientes de aplicar ($($pend.Count)): $($pend -join ', ')" }
+    if ($drop) { $t += "Se quitarán ($($drop.Count)): $($drop -join ', ')" }
+    $sync.GeoSelectedText.Text = if ($t) { $t -join "`n" } elseif (-not $geoOn) { 'Geobloqueo desactivado.' } else { 'Ningún país seleccionado.' }
 }
 
 # ------------------------------- Refresco de datos ----------------------------------------
@@ -671,7 +708,7 @@ function Invoke-SURebuildListRules {
         $a = Update-SUGeoRules -UseCache
         $b = Update-SUFeedRules -UseCache
         "$a`n$b"
-    } -OnComplete { param($r, $e) Update-SUDashboard; if ($r) { Set-SUStatus ((@($r) -join ' ') -replace "`n", ' | ') } }
+    } -OnComplete { param($r, $e) Update-SUGeoSelectedText; Update-SUDashboard; if ($r) { Set-SUStatus ((@($r) -join ' ') -replace "`n", ' | ') } }
 }
 
 # ------------------------------------------ Actividad ------------------------------------------

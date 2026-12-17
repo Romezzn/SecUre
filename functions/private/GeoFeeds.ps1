@@ -54,29 +54,110 @@ function Get-SUCountryNetworks {
     return $nets
 }
 
-function Update-SUGeoRules {
-    # Descarga los rangos de cada país seleccionado y regenera las reglas SecUre-Geo-XX-*.
-    param([switch]$UseCache)
+function Get-SUGeoSettingsKey {
+    # Lo que, además de los rangos, cambia las reglas de un país: si cambia, hay que rehacerlas
+    param($Exclusions)
     $cfg = Get-SUConfig
-    $selected = @()
-    if ($cfg.Geo.Enabled) { $selected = @($cfg.Geo.Countries | Where-Object { $_ } | ForEach-Object { $_.ToUpper() }) }
-    $exclusions = Get-SUExclusionRanges
-    $summary = @()
-    foreach ($cc in $selected) {
-        $nets = @(Get-SUCountryNetworks -Code $cc -UseCache:$UseCache)
-        if ($nets.Count -eq 0) { Write-SULog "País $cc sin rangos descargados." -Level Warning; continue }
-        $final = Remove-SURangeExclusions -Entries $nets -Exclusions $exclusions
-        $n = Set-SUFirewallRuleSet -Prefix "SecUre-Geo-$cc" -Addresses $final -Description "SecUre: geobloqueo del país $cc"
-        $summary += "$cc=$n"
+    $ex = (@($Exclusions | Where-Object { $null -ne $_ }) | ForEach-Object { if ($_ -is [array]) { '{0}-{1}' -f $_[0], $_[-1] } else { [string]$_ } }) -join ','
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $exh = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($ex))).Replace('-', '').Substring(0, 16) } finally { $sha.Dispose() }
+    return 'v6={0}|out={1}|chunk={2}|excl={3}' -f [bool]$cfg.Geo.IncludeIPv6, [bool]$cfg.Firewall.BlockOutbound, [int]$cfg.Firewall.MaxAddressesPerRule, $exh
+}
+
+function Get-SUGeoApplied {
+    # Países aplicados: código -> @{ Fp; Count; Time }
+    $out = @{}
+    $st = Get-SUState
+    if ($st.PSObject.Properties['GeoApplied'] -and $st.GeoApplied) {
+        foreach ($p in $st.GeoApplied.PSObject.Properties) { $out[$p.Name] = $p.Value }
     }
-    # Quitar reglas de países que ya no están seleccionados
-    Get-NetFirewallRule -Name 'SecUre-Geo-*' -ErrorAction SilentlyContinue | ForEach-Object {
-        if ($_.Name -match '^SecUre-Geo-([A-Z]{2})-') {
-            if ($selected -notcontains $Matches[1]) { Remove-NetFirewallRule -Name $_.Name -ErrorAction SilentlyContinue }
+    return $out
+}
+
+function Get-SUGeoRuleCountries {
+    # Países que tienen reglas SecUre-Geo-XX-* en el Firewall (una sola consulta)
+    $set = @{}
+    foreach ($r in @(Get-NetFirewallRule -Name 'SecUre-Geo-*' -ErrorAction SilentlyContinue)) {
+        if ($r.Name -match '^SecUre-Geo-([A-Z]{2})-') {
+            if (-not $set.ContainsKey($Matches[1])) { $set[$Matches[1]] = New-Object System.Collections.Generic.List[string] }
+            $set[$Matches[1]].Add($r.Name)
         }
     }
-    Update-SUState @{ LastGeoUpdate = (Get-SUNowText) }
-    $msg = if ($summary) { "Geobloqueo actualizado: $($summary -join ', ')" } else { 'Geobloqueo desactivado / sin países.' }
+    return $set
+}
+
+function Update-SUGeoRules {
+    <#
+      Aplica el geobloqueo de forma incremental:
+        - un país ya aplicado, con sus reglas en el Firewall y sin cambios (rangos, IPv6, excepciones...) no se toca;
+        - un país nuevo se descarga (o se usa la copia reciente) y se crean sus reglas;
+        - un país desmarcado pierde solo sus reglas.
+      -UseCache: no descarga nada (cambio de excepciones, restaurar reglas borradas).
+      -Refresh : vuelve a descargar todos (tarea periódica del motor) y rehace solo los que hayan cambiado.
+    #>
+    param([switch]$UseCache, [switch]$Refresh)
+    $cfg = Get-SUConfig
+    $selected = @()
+    if ($cfg.Geo.Enabled) { $selected = @($cfg.Geo.Countries | Where-Object { $_ } | ForEach-Object { ([string]$_).ToUpper() } | Select-Object -Unique) }
+    $exclusions = Get-SUExclusionRanges
+    $key = Get-SUGeoSettingsKey -Exclusions $exclusions
+    $applied = Get-SUGeoApplied
+    # Primera vez con esta versión: los países que ya tienen reglas se dan por aplicados (no se rehacen)
+    $migrate = -not (Get-SUState).PSObject.Properties['GeoApplied']
+    $rules = Get-SUGeoRuleCountries
+    $dir = Get-SUPath 'Geo'
+    $maxAge = [Math]::Max(1, [int]$cfg.Geo.RefreshHours)
+    $done = @(); $kept = @(); $removed = @(); $failed = @()
+    foreach ($cc in $selected) {
+        $lc = $cc.ToLower()
+        $files = @(Join-Path $dir "$lc.zone")
+        if ($cfg.Geo.IncludeIPv6) { $files += Join-Path $dir "$lc.v6.zone" }
+        # Descarga solo si hace falta: copia inexistente o antigua (o refresco periódico)
+        $useCache = [bool]$UseCache
+        if (-not $UseCache -and -not $Refresh) {
+            $fresh = $true
+            foreach ($f in $files) { if (-not (Test-Path $f) -or ((Get-Date) - (Get-Item $f).LastWriteTime).TotalHours -ge $maxAge) { $fresh = $false } }
+            $useCache = $fresh
+        }
+        $prev = $applied[$cc]
+        $hasRules = $rules.ContainsKey($cc)
+        if ($migrate -and $hasRules -and -not $prev -and @($files | Where-Object { -not (Test-Path $_) }).Count -eq 0) {
+            $fpm = "$key|" + ((@($files | ForEach-Object { (Get-FileHash $_ -Algorithm SHA256).Hash.Substring(0, 16) })) -join ',')
+            $applied[$cc] = [pscustomobject]@{ Fp = $fpm; Count = 0; Time = (Get-SUNowText) }
+            $kept += $cc; continue
+        }
+        # Atajo: ya aplicado, con reglas y con la copia local sin tocar -> nada que hacer
+        if ($useCache -and $prev -and $hasRules) {
+            $fpNow = "$key|" + ((@($files | ForEach-Object { if (Test-Path $_) { (Get-FileHash $_ -Algorithm SHA256).Hash.Substring(0, 16) } else { 'x' } })) -join ',')
+            if ([string]$prev.Fp -eq $fpNow) { $kept += $cc; continue }
+        }
+        $nets = @(Get-SUCountryNetworks -Code $cc -UseCache:$useCache)
+        if ($nets.Count -eq 0) { Write-SULog "País $cc sin rangos descargados." -Level Warning; $failed += $cc; continue }
+        $fp = "$key|" + ((@($files | ForEach-Object { if (Test-Path $_) { (Get-FileHash $_ -Algorithm SHA256).Hash.Substring(0, 16) } else { 'x' } })) -join ',')
+        if ($prev -and $hasRules -and [string]$prev.Fp -eq $fp) { $kept += $cc; continue }
+        $final = Remove-SURangeExclusions -Entries $nets -Exclusions $exclusions
+        $n = Set-SUFirewallRuleSet -Prefix "SecUre-Geo-$cc" -Addresses $final -Description "SecUre: geobloqueo del país $cc"
+        $applied[$cc] = [pscustomobject]@{ Fp = $fp; Count = $n; Time = (Get-SUNowText) }
+        $done += "$cc=$n"
+    }
+    # Solo se quitan los países desmarcados (sus reglas y su estado)
+    foreach ($cc in @($rules.Keys)) {
+        if ($selected -contains $cc) { continue }
+        Remove-NetFirewallRule -Name ([string[]]$rules[$cc]) -ErrorAction SilentlyContinue
+        $removed += $cc
+    }
+    foreach ($cc in @($applied.Keys)) { if ($selected -notcontains $cc) { $applied.Remove($cc); if ($removed -notcontains $cc) { $removed += $cc } } }
+    $obj = [ordered]@{}
+    foreach ($cc in ($applied.Keys | Sort-Object)) { $obj[$cc] = $applied[$cc] }
+    $upd = @{ GeoApplied = [pscustomobject]$obj }
+    if ($Refresh -or -not $UseCache) { $upd.LastGeoUpdate = (Get-SUNowText) }
+    Update-SUState $upd
+    $parts = @()
+    if ($done) { $parts += "aplicados $($done -join ', ')" }
+    if ($kept) { $parts += "ya aplicados sin cambios $($kept -join ', ')" }
+    if ($removed) { $parts += "quitados $($removed -join ', ')" }
+    if ($failed) { $parts += "sin rangos (revisa la conexión) $($failed -join ', ')" }
+    $msg = if ($parts) { "Geobloqueo: $($parts -join '; ')." } else { 'Geobloqueo desactivado / sin países.' }
     Write-SULog $msg
     return $msg
 }

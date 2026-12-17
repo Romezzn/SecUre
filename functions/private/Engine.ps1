@@ -142,7 +142,7 @@ function Invoke-SUSlowTasks {
     foreach ($t in $Tasks) {
         switch ($t) {
             'Integridad' { $r.Integridad = @(Invoke-SUStep 'Integridad' { Invoke-SUIntegrityCheck } | Where-Object { $_ }).Count }
-            'Geobloqueo' { Invoke-SUStep 'Geobloqueo' { Update-SUGeoRules } | Out-Null }
+            'Geobloqueo' { Invoke-SUStep 'Geobloqueo' { Update-SUGeoRules -Refresh } | Out-Null }
             'Hardening' { $r.Hardening = Invoke-SUStep 'Mantener hardening' { Invoke-SUHardeningEnforce } }
             'Persistencia' { $r.Persistencia = Invoke-SUStep 'Ubicaciones de arranque' { Invoke-SUPersistenceScan } }
             'Listas' { Invoke-SUStep 'Listas de reputación' { Update-SUFeedRules } | Out-Null }
