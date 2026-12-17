@@ -240,13 +240,18 @@ $sync.CountryFilter.Add_TextChanged({
 $sync.BtnCountriesNone.Add_Click({ foreach ($cb in $sync.CountryPanel.Children) { $cb.IsChecked = $false }; Update-SUGeoSelectedText })
 $sync.cfg_Geo_Enabled.Add_Click({ Update-SUGeoSelectedText })
 $sync.BtnApplyGeo.Add_Click({
-        $sel = @($sync.CountryPanel.Children | Where-Object { $_.IsChecked } | ForEach-Object { $_.Tag })
-        if ($sync.cfg_Geo_Enabled.IsChecked -and $sel.Count -gt 0) {
-            $wl = @((Get-SUWhitelist).Entries | Where-Object { $_ }).Count
-            $rdp = @(Get-SURdpClientAddresses)
-            $warn = "Se bloqueará todo el tráfico entrante de: $($sel -join ', ').`n"
-            if ($wl -eq 0) { $warn += "`nATENCIÓN: no tienes excepciones. Si tu IP pertenece a uno de esos países perderás el acceso." }
-            if ($rdp.Count -gt 0) { $warn += "`nSesiones RDP activas desde: $($rdp -join ', ') (si no están en excepciones, añádelas antes)." }
+        $sel = @($sync.CountryPanel.Children | Where-Object { $_.IsChecked } | ForEach-Object { [string]$_.Tag })
+        # Solo se avisa de los países que se van a bloquear ahora (los ya aplicados no cambian)
+        $applied = @{}; try { $applied = Get-SUGeoApplied } catch {}
+        $new = @($sel | Where-Object { -not $applied.ContainsKey($_) })
+        if ($sync.cfg_Geo_Enabled.IsChecked -and $new.Count -gt 0) {
+            $wlEntries = @((Get-SUWhitelist).Entries | Where-Object { $_ -and $_.Address } | ForEach-Object { [string]$_.Address })
+            # IPs con sesión RDP abierta que NO están protegidas (excepciones, IPs propias, redes privadas)
+            $prot = @(Get-SUProtectedNetworks)
+            $rdp = @(Get-SURdpClientAddresses | Where-Object { -not (Test-SUProtectedIp -Ip $_ -Protected $prot) })
+            $warn = "Se bloqueará todo el tráfico entrante de: $($new -join ', ').`n"
+            if ($wlEntries.Count -eq 0) { $warn += "`nATENCIÓN: no tienes excepciones. Si tu IP pertenece a uno de esos países perderás el acceso." }
+            if ($rdp.Count -gt 0) { $warn += "`nATENCIÓN: hay sesiones RDP abiertas desde $($rdp -join ', ') y esa IP no está en excepciones. Añádela antes si es tuya." }
             $warn += "`n`n¿Continuar?"
             if (-not (Confirm-SU $warn)) { return }
         }

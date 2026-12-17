@@ -135,10 +135,17 @@ function Update-SUGeoRules {
         if ($nets.Count -eq 0) { Write-SULog "País $cc sin rangos descargados." -Level Warning; $failed += $cc; continue }
         $fp = "$key|" + ((@($files | ForEach-Object { if (Test-Path $_) { (Get-FileHash $_ -Algorithm SHA256).Hash.Substring(0, 16) } else { 'x' } })) -join ',')
         if ($prev -and $hasRules -and [string]$prev.Fp -eq $fp) { $kept += $cc; continue }
-        $final = Remove-SURangeExclusions -Entries $nets -Exclusions $exclusions
+        $final = @(Remove-SURangeExclusions -Entries $nets -Exclusions $exclusions)
+        # Si lo que se bloquearía es exactamente lo que ya está bloqueado, no se reescriben las reglas
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { $fh = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes((($final | Sort-Object -Unique) -join ',') + "|$([bool]$cfg.Firewall.BlockOutbound)|$([int]$cfg.Firewall.MaxAddressesPerRule)"))).Replace('-', '').Substring(0, 24) } finally { $sha.Dispose() }
+        if ($prev -and $hasRules -and $prev.PSObject.Properties['FinalHash'] -and [string]$prev.FinalHash -eq $fh) {
+            $applied[$cc] = [pscustomobject]@{ Fp = $fp; FinalHash = $fh; Count = $prev.Count; Time = $prev.Time }
+            $kept += $cc; continue
+        }
         $n = Set-SUFirewallRuleSet -Prefix "SecUre-Geo-$cc" -Addresses $final -Description "SecUre: geobloqueo del país $cc"
-        $applied[$cc] = [pscustomobject]@{ Fp = $fp; Count = $n; Time = (Get-SUNowText) }
-        $done += "$cc=$n"
+        $applied[$cc] = [pscustomobject]@{ Fp = $fp; FinalHash = $fh; Count = $n; Time = (Get-SUNowText) }
+        $done += "$cc ($n rangos)"
     }
     # Solo se quitan los países desmarcados (sus reglas y su estado)
     foreach ($cc in @($rules.Keys)) {
@@ -153,11 +160,12 @@ function Update-SUGeoRules {
     if ($Refresh -or -not $UseCache) { $upd.LastGeoUpdate = (Get-SUNowText) }
     Update-SUState $upd
     $parts = @()
-    if ($done) { $parts += "aplicados $($done -join ', ')" }
-    if ($kept) { $parts += "ya aplicados sin cambios $($kept -join ', ')" }
-    if ($removed) { $parts += "quitados $($removed -join ', ')" }
-    if ($failed) { $parts += "sin rangos (revisa la conexión) $($failed -join ', ')" }
-    $msg = if ($parts) { "Geobloqueo: $($parts -join '; ')." } else { 'Geobloqueo desactivado / sin países.' }
+    if ($done) { $parts += "Bloqueados ahora: $($done -join ', ')." }
+    if ($removed) { $parts += "Desbloqueados: $($removed -join ', ')." }
+    if ($kept) { $parts += "Sin cambios (no se han tocado): $($kept -join ', ')." }
+    if ($failed) { $parts += "Sin rangos descargados (revisa la conexión): $($failed -join ', ')." }
+    if (-not $done -and -not $removed -and $kept) { $parts = @("Nada que aplicar: los $($kept.Count) país(es) ya estaban bloqueados ($($kept -join ', ')).") }
+    $msg = if ($parts) { "Geobloqueo. $($parts -join ' ')" } else { 'Geobloqueo desactivado / sin países.' }
     Write-SULog $msg
     return $msg
 }
