@@ -312,6 +312,11 @@
                             <Button Name="BtnDetectBlocks" Content="Detectar bloqueos existentes" ToolTip="Busca IPs ya bloqueadas por otras reglas del Firewall y completa país y motivo"/>
                             <Button Name="BtnClearBlocks" Content="Desbloquear todo" Style="{StaticResource Danger}"/>
                         </WrapPanel>
+                        <WrapPanel Name="IPBanPanel" Visibility="Collapsed">
+                            <TextBlock Name="IPBanText" Style="{StaticResource Label}" TextWrapping="Wrap" MaxWidth="620"/>
+                            <Button Name="BtnIPBanImport" Content="Importar de IPBan" Style="{StaticResource Primary}" ToolTip="Pasa a SecUre sus bloqueos, excepciones, lista negra y ajustes"/>
+                            <Button Name="BtnIPBanDisable" Content="Desactivar IPBan" ToolTip="Detiene su servicio y quita sus reglas de bloqueo (importa antes)"/>
+                        </WrapPanel>
                     </StackPanel>
                     <Grid>
                         <Grid.ColumnDefinitions>
@@ -412,7 +417,7 @@
                                     </WrapPanel>
                                 </StackPanel>
                             </GroupBox>
-                            <GroupBox Header="Fuerza bruta (RDP, SMB, SQL Server, SSH, Kerberos...)">
+                            <GroupBox Header="Fuerza bruta (RDP, SMB, SQL Server, MySQL, SSH, VPN, Exchange, correo, web...)">
                                 <StackPanel>
                                     <CheckBox Name="cfg_BruteForce_Enabled" Content="Activado"/>
                                     <WrapPanel>
@@ -422,11 +427,33 @@
                                         <TextBlock Text="minutos." Style="{StaticResource Label}"/>
                                     </WrapPanel>
                                     <WrapPanel>
-                                        <TextBlock Text="Bloqueo permanente tras" Style="{StaticResource Label}"/><TextBox Name="cfg_BruteForce_PermanentAfter" Width="55"/>
-                                        <TextBlock Text="reincidencias (0 = nunca)." Style="{StaticResource Label}"/>
+                                        <TextBlock Text="Ataques lentos: bloquear tras" Style="{StaticResource Label}"/><TextBox Name="cfg_BruteForce_SlowThreshold" Width="55"/>
+                                        <TextBlock Text="intentos fallidos en" Style="{StaticResource Label}"/><TextBox Name="cfg_BruteForce_SlowWindowHours" Width="55"/>
+                                        <TextBlock Text="horas (0 = no vigilar)." Style="{StaticResource Label}"/>
                                     </WrapPanel>
-                                    <TextBlock Text="Fuentes vigiladas:" Foreground="#9AA3BF" Margin="0,4,0,4"/>
+                                    <WrapPanel>
+                                        <TextBlock Text="Reincidentes: la 2.ª vez y siguientes, bloquear durante" Style="{StaticResource Label}"/><TextBox Name="cfg_BruteForce_RepeatBlockMinutes" Width="140" ToolTip="Minutos, separados por comas (10080 = 7 días, 43200 = 30 días). La última se repite."/>
+                                        <TextBlock Text="minutos; permanente tras" Style="{StaticResource Label}"/><TextBox Name="cfg_BruteForce_PermanentAfter" Width="55"/>
+                                        <TextBlock Text="bloqueos (0 = nunca)." Style="{StaticResource Label}"/>
+                                    </WrapPanel>
+                                    <WrapPanel>
+                                        <TextBlock Text="Usuarios trampa (bloqueo al primer intento; no se aplica si la cuenta existe en el equipo):" Style="{StaticResource Label}"/>
+                                    </WrapPanel>
+                                    <TextBox Name="cfg_BruteForce_TrapUsers" Margin="0,2,0,4" ToolTip="Separados por comas"/>
+                                    <WrapPanel>
+                                        <TextBlock Text="Usuarios permitidos (si pones alguno, probar cualquier otro bloquea al instante; se admite una errata):" Style="{StaticResource Label}"/>
+                                    </WrapPanel>
+                                    <TextBox Name="cfg_BruteForce_AllowedUsers" Margin="0,2,0,4" ToolTip="Separados por comas. Vacío = sin esta regla."/>
+                                    <WrapPanel>
+                                        <TextBlock Text="Intentos permitidos con esos usuarios" Style="{StaticResource Label}"/><TextBox Name="cfg_BruteForce_AllowedUsersThreshold" Width="55"/>
+                                        <TextBlock Text="· Un intento anotado en dos registros cuenta una vez si llegan con menos de" Style="{StaticResource Label}"/><TextBox Name="cfg_BruteForce_DedupeSeconds" Width="40"/>
+                                        <TextBlock Text="s." Style="{StaticResource Label}"/>
+                                    </WrapPanel>
+                                    <CheckBox Name="cfg_BruteForce_ClearOnSuccess" Content="Olvidar los fallos de una IP cuando después inicia sesión correctamente"/>
+                                    <TextBlock Text="Servicios vigilados (visor de eventos):" Foreground="#9AA3BF" Margin="0,4,0,4"/>
                                     <StackPanel Name="BruteSourcesPanel"/>
+                                    <TextBlock Text="Archivos de log vigilados (solo se leen las líneas nuevas):" Foreground="#9AA3BF" Margin="0,6,0,4"/>
+                                    <StackPanel Name="LogFilesPanel"/>
                                 </StackPanel>
                             </GroupBox>
                             <GroupBox Header="DDoS / inundación de conexiones">
@@ -489,9 +516,9 @@
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Top">
                         <TextBlock Text="Excepciones (lista blanca)" Style="{StaticResource H1}"/>
-                        <TextBlock Style="{StaticResource Hint}" Text="Estas IPs / redes nunca se bloquean: ni por detección automática, ni por países, ni por listas de reputación. Añade aquí tu IP de administración ANTES de activar el geobloqueo."/>
+                        <TextBlock Style="{StaticResource Hint}" Text="Estas IPs / redes nunca se bloquean: ni por detección automática, ni por países, ni por listas de reputación. Añade aquí tu IP de administración ANTES de activar el geobloqueo. Si tu IP cambia, puedes poner un nombre DNS (p. ej. de DuckDNS o No-IP): se comprueba cada 5 minutos."/>
                         <WrapPanel>
-                            <TextBox Name="WlAddressBox" Width="230" ToolTip="IP, CIDR o rango"/>
+                            <TextBox Name="WlAddressBox" Width="230" ToolTip="IP, CIDR, rango o nombre DNS (p. ej. micasa.duckdns.org para una IP dinámica)"/>
                             <TextBox Name="WlCommentBox" Width="300" ToolTip="Comentario (ej. Oficina central)"/>
                             <Button Name="BtnWlAdd" Content="Añadir" Style="{StaticResource Primary}"/>
                         </WrapPanel>
@@ -762,6 +789,10 @@
                                     <TextBlock Text="Direcciones por regla" Style="{StaticResource Label}"/>
                                     <TextBox Name="cfg_Firewall_MaxAddressesPerRule" Width="70"/>
                                 </WrapPanel>
+                                <TextBlock Text="Programa al bloquear una IP ({ip} y {source} se sustituyen):" Style="{StaticResource Label}"/>
+                                <TextBox Name="cfg_Firewall_RunOnBan" Margin="0,2,0,4" ToolTip='Ejemplo: "C:\Scripts\avisar.cmd" {ip} {source}'/>
+                                <TextBlock Text="Programa al desbloquear una IP:" Style="{StaticResource Label}"/>
+                                <TextBox Name="cfg_Firewall_RunOnUnban" Margin="0,2,0,4"/>
                             </StackPanel>
                         </GroupBox>
                         <GroupBox Header="Copia de seguridad">

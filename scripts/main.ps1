@@ -209,6 +209,23 @@ $sync.DetectBlocksAction = {
     }
 }
 $sync.BtnDetectBlocks.Add_Click({ & $sync.DetectBlocksAction })
+$sync.BtnIPBanImport.Add_Click({
+        $msg = "Se pasarán a SecUre los datos de IPBan:`n`n- las IPs que bloquean sus reglas (con la duración de IPBan)`n- su lista blanca (excepciones) y su lista negra`n`nNo se desactiva IPBan todavía. ¿Continuar?"
+        if (-not (Confirm-SU $msg)) { return }
+        $withSettings = Confirm-SU "¿Importar también sus ajustes?`n`n(intentos antes de bloquear y en qué periodo, duraciones de bloqueo, usuarios permitidos y programa al bloquear)`n`nSi respondes No, SecUre mantiene los suyos."
+        Invoke-SUBackground -BusyText 'Importando de IPBan...' -ArgumentList @($withSettings) -ScriptBlock { param($w) Import-SUIPBan -Settings:$w } -OnComplete {
+            param($r, $e)
+            if ($e) { return }
+            Sync-SUConfigToUi; Update-SUBlocksGrid; Update-SUWhitelistGrid; Update-SUDashboard
+            if (Confirm-SU "$(@($r)[-1])`n`n¿Desactivar IPBan ahora? Se detiene su servicio y se quitan sus reglas de bloqueo (SecUre ya bloquea esas IPs). Después podrás desinstalarlo.") {
+                Invoke-SUBackground -BusyText 'Desactivando IPBan...' -ScriptBlock { Disable-SUIPBan } -OnComplete { param($r2, $e2) if (-not $e2) { Show-SUMessage (@($r2)[-1]) }; Update-SUBlocksGrid; Update-SUIPBanPanel }
+            } else { Update-SUIPBanPanel }
+        }
+    })
+$sync.BtnIPBanDisable.Add_Click({
+        if (-not (Confirm-SU "¿Desactivar IPBan?`n`nSe detiene su servicio, se desactiva su inicio automático y se quitan sus reglas de bloqueo.`nSi no has importado sus bloqueos, esas IPs quedarán libres hasta que vuelvan a atacar.")) { return }
+        Invoke-SUBackground -BusyText 'Desactivando IPBan...' -ScriptBlock { Disable-SUIPBan } -OnComplete { param($r, $e) if (-not $e) { Show-SUMessage (@($r)[-1]) }; Update-SUBlocksGrid; Update-SUIPBanPanel }
+    })
 $sync.BlockFilterBox.Add_TextChanged({ if ($null -ne $sync.BlockRows) { Show-SUBlockRows } })
 $sync.BtnExportBlocks.Add_Click({
         $dlg = New-Object Microsoft.Win32.SaveFileDialog
@@ -283,7 +300,7 @@ $sync.BtnReloadDetection.Add_Click({ Sync-SUConfigToUi; Set-SUStatus 'Cambios de
 # -------------------------------------- Excepciones --------------------------------------
 $sync.BtnWlAdd.Add_Click({
         $addr = $sync.WlAddressBox.Text.Trim()
-        if (-not (ConvertTo-SUCleanNetwork $addr)) { Show-SUMessage 'Introduce una IP, CIDR o rango válido.' -Icon Warning; return }
+        if (-not (ConvertTo-SUCleanNetwork $addr) -and -not (Test-SUHostName $addr)) { Show-SUMessage 'Introduce una IP, CIDR, rango o nombre DNS válido (p. ej. micasa.duckdns.org).' -Icon Warning; return }
         try { [void](Add-SUWhitelist -Address $addr -Comment $sync.WlCommentBox.Text.Trim()) } catch { Show-SUMessage $_.Exception.Message -Icon Error; return }
         $sync.WlAddressBox.Text = ''; $sync.WlCommentBox.Text = ''
         Update-SUWhitelistGrid; Update-SUBlocksGrid; Update-SUDashboard; Invoke-SURebuildListRules
@@ -629,6 +646,7 @@ $sync.Form.Add_ContentRendered({
         Update-SUIntegrityInfo
         Update-SUTweakStatus
         Update-SUUpdateInfo -Startup
+        Update-SUIPBanPanel
         $sync.RefreshTimer.Start()
         & $sync.DetectBlocksAction
     })

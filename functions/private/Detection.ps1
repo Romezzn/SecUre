@@ -17,76 +17,228 @@ function Get-SUEventDataSection {
     return $Xml.Substring($idx)
 }
 
+function Format-SUUserName {
+    # Usuario normalizado para comparar: sin dominio (DOMINIO\u, u@dominio), en minúsculas
+    param([string]$User)
+    if ([string]::IsNullOrWhiteSpace($User)) { return '' }
+    $u = $User.Trim()
+    if ($u -eq '-') { return '' }
+    if ($u.Contains('\')) { $u = ($u -split '\\')[-1] }
+    if ($u.Contains('@')) { $u = ($u -split '@')[0] }
+    return $u.ToLowerInvariant()
+}
+
+function Get-SUSourceMatch {
+    <#
+      Extrae IP y usuario de un evento según una fuente de fuerza bruta. Devuelve @{ Ip; User } o $null.
+      Fuente: Filter (debe aparecer), Exclude (no debe aparecer), Field (uno o varios campos con la IP),
+      Pattern (expresión con los grupos ip y, opcional, user), UserField.
+    #>
+    param($Source, [string]$Xml)
+    if ($Source.Filter -and $Xml -notmatch $Source.Filter) { return $null }
+    if ($Source.PSObject.Properties['Exclude'] -and $Source.Exclude -and $Xml -match $Source.Exclude) { return $null }
+    $ip = $null; $user = ''
+    if ($Source.Field) {
+        foreach ($f in @($Source.Field)) {
+            $ip = ConvertTo-SUCleanIp (Get-SUEventDataValue -Xml $Xml -Field ([string]$f))
+            if ($ip) { break }
+        }
+    } elseif ($Source.Pattern) {
+        $section = Get-SUEventDataSection $Xml
+        $m = [regex]::Match($section, [string]$Source.Pattern)
+        if ($m.Success) {
+            $ip = ConvertTo-SUCleanIp $m.Groups['ip'].Value
+            if ($m.Groups['user'].Success) { $user = $m.Groups['user'].Value }
+        }
+    }
+    if (-not $ip) { return $null }
+    if ($Source.UserField) { $u = Get-SUEventDataValue -Xml $Xml -Field ([string]$Source.UserField); if ($u) { $user = $u } }
+    return @{ Ip = $ip; User = (Format-SUUserName $user) }
+}
+
+function Get-SUSourceFilter {
+    # Filtro de Get-WinEvent de una fuente (sin Id = cualquier evento del registro, opcionalmente de un proveedor)
+    param($Source, [datetime]$Start)
+    $filter = @{ LogName = $Source.LogName; StartTime = $Start }
+    $ids = @($Source.Id | Where-Object { $null -ne $_ -and "$_" -ne '' } | ForEach-Object { [int]$_ })
+    if ($ids.Count) { $filter.Id = $ids }
+    if ($Source.Provider) { $filter.ProviderName = @($Source.Provider | ForEach-Object { [string]$_ }) }
+    return $filter
+}
+
+function Get-SULastSuccessfulLogons {
+    # IP -> fecha del último inicio de sesión correcto (red o RDP) desde Start
+    param([datetime]$Start)
+    $out = @{}
+    foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4624; StartTime = $Start } -MaxEvents 5000 -ErrorAction SilentlyContinue)) {
+        $xml = $e.ToXml()
+        if ($xml -notmatch "LogonType['""]>(3|10)<") { continue }
+        $ip = ConvertTo-SUCleanIp (Get-SUEventDataValue -Xml $xml -Field 'IpAddress')
+        if ($ip -and (-not $out.ContainsKey($ip) -or $e.TimeCreated -gt $out[$ip])) { $out[$ip] = $e.TimeCreated }
+    }
+    return $out
+}
+
 function Get-SUFailedLogonStats {
     <#
-      Recorre los registros de inicio de sesión fallido (fuentes de fuerza bruta de la configuración) y devuelve
-      un hashtable ip -> @{ Count; First; Last; Users (HashSet); Sources (HashSet) }.
+      Recorre los registros de inicio de sesión fallido (fuentes de fuerza bruta y archivos de log ya leídos)
+      y devuelve ip -> @{ Count; First; Last; Users (HashSet); Sources (HashSet) }.
+      Un mismo intento que Windows anota en dos registros a la vez (DedupeSeconds) cuenta una sola vez y,
+      con ClearOnSuccess, los fallos anteriores a un inicio de sesión correcto de esa IP no cuentan.
       -AllSources incluye también las fuentes desactivadas (para buscar evidencias, no para bloquear).
     #>
     param([datetime]$Start, [int]$MaxEvents = 20000, [switch]$AllSources)
     $cfg = Get-SUConfig
-    $stats = @{}
-    foreach ($src in @($cfg.BruteForce.Sources | Where-Object { $_ -and ($AllSources -or $_.Enabled) })) {
-        $filter = @{ LogName = $src.LogName; Id = @($src.Id | ForEach-Object { [int]$_ }); StartTime = $Start }
-        if ($src.Provider) { $filter.ProviderName = $src.Provider }
-        $events = @(Get-WinEvent -FilterHashtable $filter -MaxEvents $MaxEvents -ErrorAction SilentlyContinue)
-        foreach ($e in $events) {
-            $xml = $e.ToXml()
-            if ($src.Filter -and $xml -notmatch $src.Filter) { continue }
-            $raw = $null
-            if ($src.Field) { $raw = Get-SUEventDataValue -Xml $xml -Field $src.Field }
-            elseif ($src.Pattern) {
-                $section = Get-SUEventDataSection $xml
-                if ($section -match $src.Pattern) { $raw = $Matches['ip'] }
-            }
-            $ip = ConvertTo-SUCleanIp $raw
-            if (-not $ip) { continue }
-            $s = $stats[$ip]
-            if (-not $s) {
-                $s = @{
-                    Count   = 0; First = $e.TimeCreated; Last = $e.TimeCreated
-                    Users   = New-Object 'System.Collections.Generic.HashSet[string]'
-                    Sources = New-Object 'System.Collections.Generic.HashSet[string]'
-                }
-                $stats[$ip] = $s
-            }
-            $s.Count++
-            if ($e.TimeCreated -lt $s.First) { $s.First = $e.TimeCreated }
-            if ($e.TimeCreated -gt $s.Last) { $s.Last = $e.TimeCreated }
-            [void]$s.Sources.Add($src.Name)
-            if ($src.UserField) {
-                $u = Get-SUEventDataValue -Xml $xml -Field $src.UserField
-                if ($u -and $u -ne '-' -and $s.Users.Count -lt 10) { [void]$s.Users.Add($u) }
-            }
+    $bf = $cfg.BruteForce
+    $raw = @{}
+    $add = {
+        param([string]$Ip, [datetime]$Time, [string]$User, [string]$Source)
+        $r = $raw[$Ip]
+        if (-not $r) {
+            $r = @{ Times = New-Object System.Collections.Generic.List[datetime]
+                Users = New-Object 'System.Collections.Generic.HashSet[string]'
+                Sources = New-Object 'System.Collections.Generic.HashSet[string]' }
+            $raw[$Ip] = $r
         }
+        $r.Times.Add($Time)
+        [void]$r.Sources.Add($Source)
+        if ($User -and $r.Users.Count -lt 10) { [void]$r.Users.Add($User) }
+    }
+    foreach ($src in @($bf.Sources | Where-Object { $_ -and ($AllSources -or $_.Enabled) })) {
+        $events = @(Get-WinEvent -FilterHashtable (Get-SUSourceFilter -Source $src -Start $Start) -MaxEvents $MaxEvents -ErrorAction SilentlyContinue)
+        foreach ($e in $events) {
+            $m = Get-SUSourceMatch -Source $src -Xml $e.ToXml()
+            if ($m) { & $add $m.Ip $e.TimeCreated $m.User $src.Name }
+        }
+    }
+    # Fallos leídos de archivos de log (los guarda el motor al leerlos)
+    $logFails = $sync.LogFails
+    if ($logFails -and $logFails.Count) {
+        foreach ($f in $logFails.ToArray()) { if ($f -and $f.Time -ge $Start) { & $add $f.Ip $f.Time $f.User $f.Source } }
+    }
+    $success = @{}
+    if ($bf.ClearOnSuccess -and $raw.Count) { $success = Get-SULastSuccessfulLogons -Start $Start }
+    $dedupe = [Math]::Max(0, [int]$bf.DedupeSeconds)
+    $stats = @{}
+    foreach ($ip in @($raw.Keys)) {
+        $r = $raw[$ip]
+        $times = @($r.Times | Sort-Object)
+        if ($success.ContainsKey($ip)) { $okAt = $success[$ip]; $times = @($times | Where-Object { $_ -gt $okAt }) }
+        if ($times.Count -eq 0) { continue }
+        $count = 0; $prev = [datetime]::MinValue
+        foreach ($t in $times) {
+            if ($dedupe -gt 0 -and $count -gt 0 -and ($t - $prev).TotalSeconds -lt $dedupe) { continue }
+            $count++; $prev = $t
+        }
+        $stats[$ip] = @{ Count = $count; First = $times[0]; Last = $times[-1]; Users = $r.Users; Sources = $r.Sources }
     }
     return $stats
 }
 
+function Get-SUEditDistance {
+    # Distancia de Levenshtein (cuántas letras hay que cambiar para pasar de una palabra a otra)
+    param([string]$A, [string]$B)
+    $n = $A.Length; $m = $B.Length
+    if ($n -eq 0) { return $m }; if ($m -eq 0) { return $n }
+    $prev = New-Object int[] ($m + 1); $cur = New-Object int[] ($m + 1)
+    for ($j = 0; $j -le $m; $j++) { $prev[$j] = $j }
+    for ($i = 1; $i -le $n; $i++) {
+        $cur[0] = $i
+        for ($j = 1; $j -le $m; $j++) {
+            $cost = if ($A[$i - 1] -eq $B[$j - 1]) { 0 } else { 1 }
+            $cur[$j] = [Math]::Min([Math]::Min($prev[$j] + 1, $cur[$j - 1] + 1), $prev[$j - 1] + $cost)
+        }
+        $tmp = $prev; $prev = $cur; $cur = $tmp
+    }
+    return $prev[$m]
+}
+
+function Get-SUExistingAccounts {
+    # Cuentas locales del equipo (en minúsculas), en caché 10 minutos
+    if ($script:SUAccountsCache -and ((Get-Date) - $script:SUAccountsTime).TotalMinutes -lt 10) { return , $script:SUAccountsCache }
+    $set = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    try { foreach ($u in @(Get-LocalUser -ErrorAction Stop)) { [void]$set.Add($u.Name) } } catch {}
+    $script:SUAccountsCache = $set; $script:SUAccountsTime = Get-Date
+    return , $set
+}
+
+function Get-SUUserVerdict {
+    <#
+      Regla de usuarios (como IPBan): devuelve 'Trampa' si probó un usuario trampa que no existe en el equipo,
+      'Ajeno' si hay lista de usuarios permitidos y probó otro (se admite una errata de hasta 2 letras),
+      'Permitido' si solo probó usuarios permitidos, o '' si no hay nada que decir.
+    #>
+    param([string[]]$Users)
+    $bf = (Get-SUConfig).BruteForce
+    $users = @($Users | Where-Object { $_ } | ForEach-Object { Format-SUUserName $_ } | Where-Object { $_ })
+    if ($users.Count -eq 0) { return '' }
+    $existing = Get-SUExistingAccounts
+    $traps = @($bf.TrapUsers | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLowerInvariant() })
+    foreach ($u in $users) { if ($traps -contains $u -and -not $existing.Contains($u)) { return 'Trampa' } }
+    $allowed = @($bf.AllowedUsers | Where-Object { $_ } | ForEach-Object { Format-SUUserName ([string]$_) })
+    if ($allowed.Count -eq 0) { return '' }
+    foreach ($u in $users) {
+        if (-not @($allowed | Where-Object { (Get-SUEditDistance $_ $u) -le 2 }).Count) { return 'Ajeno' }
+    }
+    return 'Permitido'
+}
+
 function Invoke-SUBruteForceScan {
+    <#
+      Decide qué IPs bloquear por inicios de sesión fallidos:
+        - rápido: Threshold fallos en WindowMinutes (o AllowedUsersThreshold si solo prueba usuarios permitidos);
+        - al momento: si prueba un usuario trampa o, con lista de permitidos, un usuario que no es de la lista;
+        - lento: SlowThreshold fallos en SlowWindowHours (ataques que van despacio para no llamar la atención).
+    #>
+    param([switch]$SkipSlow)
     $cfg = Get-SUConfig
     $bf = $cfg.BruteForce
     if (-not $bf.Enabled) { return 0 }
-    $stats = Get-SUFailedLogonStats -Start (Get-Date).AddMinutes(-[int]$bf.WindowMinutes)
     $blocked = Get-SUBlockedSet
     $protected = Get-SUProtectedNetworks
-    $count = 0
+    $win = [Math]::Max(1, [int]$bf.WindowMinutes)
+    $candidates = @{}
+    $stats = Get-SUFailedLogonStats -Start (Get-Date).AddMinutes(-$win)
     foreach ($ip in @($stats.Keys)) {
         $s = $stats[$ip]
-        if ($s.Count -lt [int]$bf.Threshold -or $blocked.Contains($ip)) { continue }
+        $verdict = Get-SUUserVerdict -Users @($s.Users)
+        $limit = [int]$bf.Threshold
+        if ($verdict -eq 'Permitido') { $limit = [Math]::Max($limit, [int]$bf.AllowedUsersThreshold) }
+        if ($verdict -eq 'Trampa' -or $verdict -eq 'Ajeno' -or $s.Count -ge $limit) { $candidates[$ip] = @{ S = $s; Kind = $(if ($verdict -in 'Trampa', 'Ajeno') { $verdict } else { 'Rapido' }); Minutes = $win } }
+    }
+    # Ataques lentos: se miran cada 10 minutos como mucho (consultar 24 h de registros cuesta más)
+    $slowH = [int]$bf.SlowWindowHours
+    if (-not $SkipSlow -and $slowH -gt 0 -and [int]$bf.SlowThreshold -gt 0 -and (-not $script:SULastSlowScan -or ((Get-Date) - $script:SULastSlowScan).TotalMinutes -ge 10)) {
+        $script:SULastSlowScan = Get-Date
+        $slow = Get-SUFailedLogonStats -Start (Get-Date).AddHours(-$slowH)
+        foreach ($ip in @($slow.Keys)) {
+            if (-not $candidates.ContainsKey($ip) -and $slow[$ip].Count -ge [int]$bf.SlowThreshold) { $candidates[$ip] = @{ S = $slow[$ip]; Kind = 'Lento'; Minutes = $slowH * 60 } }
+        }
+    }
+    $count = 0
+    foreach ($ip in @($candidates.Keys)) {
+        if ($blocked.Contains($ip)) { continue }
         if (Test-SUProtectedIp -Ip $ip -Protected $protected) { continue }
-        $u = if ($s.Users.Count) { " Usuarios: $((@($s.Users) | Select-Object -First 5) -join ', ')." } else { '' }
+        $c = $candidates[$ip]; $s = $c.S
+        $period = if ($c.Minutes -ge 120) { "$([Math]::Round($c.Minutes / 60)) h" } else { "$($c.Minutes) min" }
+        $usersText = (@($s.Users) | Select-Object -First 5) -join ', '
+        $u = if ($s.Users.Count) { " Usuarios: $usersText." } else { '' }
         $srcText = @($s.Sources) -join ', '
-        $reason = "Fuerza bruta: $($s.Count) intentos fallidos en $($bf.WindowMinutes) min ($srcText).$u"
+        switch ($c.Kind) {
+            'Trampa' { $why = "Probó un usuario trampa ($usersText): nombres típicos de los ataques automáticos que no existen en este servidor. Se bloquea al primer intento."; $sum = "Usuario trampa ($usersText) en $srcText" }
+            'Ajeno' { $why = "Probó usuarios que no están en la lista de usuarios permitidos ($usersText). Se bloquea al primer intento."; $sum = "Usuario no permitido ($usersText) en $srcText" }
+            'Lento' { $why = "Ataque lento: $($s.Count) intentos fallidos en $period (límite $($bf.SlowThreshold)). Van despacio para no superar el límite rápido."; $sum = "$($s.Count) intentos fallidos en $period ($srcText)" }
+            default { $why = "Superó el límite de intentos fallidos: $($s.Count) en $period. Es el patrón de un ataque de fuerza bruta o de diccionario de contraseñas."; $sum = "$($s.Count) intentos fallidos de inicio de sesión en $period ($srcText)" }
+        }
+        $reason = "Fuerza bruta: $sum.$u"
         $det = @{
             Quien         = $(if ($s.Users.Count) { "Usuarios que intentó usar: $(@($s.Users) -join ', ')" } else { '' })
             Donde         = "Servicio atacado: $srcText - servidor $env:COMPUTERNAME"
-            Cuando        = "Intentos entre $($s.First.ToString('dd/MM/yyyy HH:mm:ss')) y $($s.Last.ToString('HH:mm:ss'))"
-            Como          = "$($s.Count) inicios de sesión fallidos en $($bf.WindowMinutes) minutos, probando contraseñas contra el servicio."
-            PorQue        = "Superó el límite de $($bf.Threshold) intentos fallidos en $($bf.WindowMinutes) minutos: es el patrón de un ataque de fuerza bruta o de diccionario de contraseñas."
+            Cuando        = "Intentos entre $($s.First.ToString('dd/MM/yyyy HH:mm:ss')) y $($s.Last.ToString('dd/MM HH:mm:ss'))"
+            Como          = "$($s.Count) inicios de sesión fallidos en $period, probando contraseñas contra el servicio."
+            PorQue        = $why
             Recomendacion = 'Si es un usuario legítimo que se equivocó de contraseña, desbloquéalo y añádelo a excepciones. Si los usuarios probados existen, cambia sus contraseñas y no expongas RDP/SMB a Internet sin VPN.'
         }
-        $sum = "$($s.Count) intentos fallidos de inicio de sesión en $($bf.WindowMinutes) min ($srcText)"
         if (Add-SUBlock -Ip $ip -Reason $reason -Source 'Fuerza bruta' -Minutes ([int]$bf.BlockMinutes) -Escalate -NoSync -Protected $protected -Summary $sum -Details $det) { $count++ }
     }
     if ($count -gt 0) { Sync-SUBlockRules | Out-Null }

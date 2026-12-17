@@ -200,6 +200,12 @@ function Get-SUConfig {
     # Migración: la subida a VirusTotal pasa a estar activada por defecto (solo archivos sospechosos)
     if ($user -and $user.Malware -and -not $user.Malware.PSObject.Properties['UploadOnlySuspicious']) { $user.Malware.UploadUnknown = $true }
     $cfg = Merge-SUConfig -Default $default -User $user
+    # Fuentes de fuerza bruta nuevas de esta versión: se añaden a las del usuario (sin tocar las suyas)
+    if ($user -and $cfg.BruteForce -and $default.BruteForce) {
+        $have = @($cfg.BruteForce.Sources | Where-Object { $_ } | ForEach-Object { [string]$_.Name })
+        $extra = @($default.BruteForce.Sources | Where-Object { $have -notcontains [string]$_.Name })
+        if ($extra.Count) { $cfg.BruteForce.Sources = @(@($cfg.BruteForce.Sources | Where-Object { $_ }) + $extra) }
+    }
     $script:SUConfigCache = $cfg
     $script:SUConfigStamp = $stamp
     return $cfg

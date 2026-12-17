@@ -195,6 +195,7 @@ function Invoke-SUEngineCycle {
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $r = [ordered]@{}
     $r.Expirados = Invoke-SUStep 'Expiración' { Remove-SUExpiredBlocks }
+    $r.Logs = Invoke-SUStep 'Archivos de log' { Invoke-SULogFileScan }
     $r.FuerzaBruta = Invoke-SUStep 'Fuerza bruta' { Invoke-SUBruteForceScan }
     $r.DDoS = Invoke-SUStep 'DDoS' { Invoke-SUDdosScan }
     $r.Escaneo = Invoke-SUStep 'Escaneo de puertos' { Invoke-SUPortScanScan }

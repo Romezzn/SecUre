@@ -50,21 +50,50 @@
     "ProtectPrivateRanges": true,
     "MaxAddressesPerRule": 1000,
     "DetectExistingBlocks": true,
-    "ExistingRulesMinutes": 60
+    "ExistingRulesMinutes": 60,
+    "RunOnBan": "",
+    "RunOnUnban": ""
   },
   "BruteForce": {
     "Enabled": true,
     "Threshold": 10,
     "WindowMinutes": 10,
     "BlockMinutes": 1440,
+    "RepeatBlockMinutes": [10080],
     "PermanentAfter": 3,
+    "SlowThreshold": 20,
+    "SlowWindowHours": 24,
+    "DedupeSeconds": 1,
+    "ClearOnSuccess": false,
+    "TrapUsers": ["admin", "administrator", "root", "test", "test1", "user", "user1", "guest", "support", "scanner", "ftp", "sql", "postgres", "oracle", "backup", "pi", "ubnt", "administrateur", "admin1", "operator"],
+    "AllowedUsers": [],
+    "AllowedUsersThreshold": 20,
     "EvidenceDays": 30,
     "Sources": [
-      { "Name": "Windows / RDP / SMB (4625)", "Enabled": true, "LogName": "Security", "Id": [4625], "Field": "IpAddress", "UserField": "TargetUserName" },
-      { "Name": "Kerberos en DC (4771)", "Enabled": true, "LogName": "Security", "Id": [4771], "Field": "IpAddress", "UserField": "TargetUserName" },
-      { "Name": "RDP con NLA (RdpCoreTS 140)", "Enabled": true, "LogName": "Microsoft-Windows-RemoteDesktopServices-RdpCoreTS/Operational", "Id": [140], "Pattern": "(?<ip>\\b\\d{1,3}(?:\\.\\d{1,3}){3}\\b)" },
-      { "Name": "SQL Server (18456)", "Enabled": true, "LogName": "Application", "Id": [18456], "Pattern": "CLIENT:\\s*(?<ip>[0-9a-fA-F\\.:]+)\\]" },
-      { "Name": "OpenSSH Server", "Enabled": true, "LogName": "OpenSSH/Operational", "Id": [4], "Filter": "Failed password|Invalid user|authentication failure", "Pattern": "from (?<ip>[0-9a-fA-F\\.:]+) port" }
+      {"Name": "Windows / RDP / SMB (4625)", "Enabled": true, "LogName": "Security", "Id": [4625], "Field": "IpAddress", "UserField": "TargetUserName"},
+      {"Name": "Kerberos en DC (4771)", "Enabled": true, "LogName": "Security", "Id": [4771], "Field": "IpAddress", "UserField": "TargetUserName"},
+      {"Name": "RDP con NLA (RdpCoreTS 140)", "Enabled": true, "LogName": "Microsoft-Windows-RemoteDesktopServices-RdpCoreTS/Operational", "Id": [140], "Pattern": "(?<ip>\\b\\d{1,3}(?:\\.\\d{1,3}){3}\\b)"},
+      {"Name": "SQL Server (18456)", "Enabled": true, "LogName": "Application", "Id": [18456], "Exclude": "Failed to open the (?:explicitly specified )?database", "Pattern": "<Data>(?<user>[^<]*)</Data>.*?\\[CLIENTE?\\s?:\\s?(?<ip>[^\\]]+)\\]"},
+      {"Name": "OpenSSH Server", "Enabled": true, "LogName": "OpenSSH/Operational", "Id": [4], "Filter": "Failed password|Invalid user|authentication failure", "Pattern": "(?:invalid user |for )?(?<user>[^\\s]+)? ?from (?<ip>[0-9a-fA-F\\.:]+) port"},
+      {"Name": "Kerberos TGT fallido en DC (4768)", "Enabled": true, "LogName": "Security", "Id": [4768], "Filter": "<Keywords>0x8010000000000000<", "Field": "IpAddress", "UserField": "TargetUserName"},
+      {"Name": "VPN / NPS / RADIUS denegado (6273)", "Enabled": true, "LogName": "Security", "Id": [6273], "Field": ["CallingStationID", "IpAddress", "ClientIPAddress"], "UserField": "SubjectUserName"},
+      {"Name": "IPsec / IKE fallido (4653)", "Enabled": true, "LogName": "Security", "Id": [4653], "Field": "RemoteAddress"},
+      {"Name": "VPN RRAS (20271)", "Enabled": true, "LogName": "System", "Id": [20271], "Filter": "denied|connection was prevented|denegad|Die Remoteverbindung wurde verweigert", "Pattern": "<Data>(?<user>[^<]*)</Data>\\s*<Data>(?<ip>[0-9a-fA-F\\.:]+)</Data>"},
+      {"Name": "MySQL / MariaDB", "Enabled": true, "LogName": "Application", "Provider": ["MySQL", "MariaDB"], "Filter": "Access denied for user", "Pattern": "Access denied for user '?(?<user>[^']+)'@'(?<ip>[^']+)'"},
+      {"Name": "PostgreSQL", "Enabled": true, "LogName": "Application", "Provider": ["PostgreSQL"], "Filter": "authentication failed|autentificaci|no pg_hba.conf entry", "Pattern": "host=(?<ip>[^\\s,\"]+)"},
+      {"Name": "Exchange (LogonDenied)", "Enabled": true, "LogName": "System", "Provider": ["MSExchangeTransport"], "Filter": "LogonDenied", "Pattern": "<Data>(?<ip>[0-9a-fA-F\\.:]+)</Data>"},
+      {"Name": "VNC (258)", "Enabled": true, "LogName": "Application", "Id": [258], "Filter": "Authentication failed", "Pattern": "Authentication failed from (?<ip>[0-9a-fA-F\\.:]+)"},
+      {"Name": "VisualSVN (1004)", "Enabled": true, "LogName": "VisualSVNServer", "Id": [1004], "Filter": "wrong|incorrect|bad|falsch", "Pattern": "user (?<user>.*?):.*?</Data>\\s*<Data>(?<ip>[0-9a-fA-F\\.:]+)</Data>"},
+      {"Name": "OpenSSH antiguo (Application)", "Enabled": true, "LogName": "Application", "Id": [0], "Filter": "sshd: pid", "Pattern": "invalid user (?<user>[^\\s]+) from (?<ip>[^\\s]+) port"},
+      {"Name": "Formato personalizado de IPBan (Application)", "Enabled": true, "LogName": "Application", "Filter": "ipban failed login", "Pattern": "ipban failed login, ip address: (?<ip>[^,<]+), source: (?<src>[^,<]*), user: (?<user>[^\\s,<]*)"}
+    ],
+    "LogFiles": [
+      {"Name": "Exchange (protocolos)", "Enabled": true, "Path": "C:\\Program Files\\Microsoft\\Exchange Server\\*\\TransportRoles\\Logs\\FrontEnd\\ProtocolLog\\**\\*.log", "Pattern": "^[0-9TZ\\-:\\.]+,(?:[^,]*,){3}(?<ip>[0-9a-fA-F\\.:]+)[^,]*,.*?(?:504 5\\.7\\.4 Unrecognized authentication type|LogonDenied.*?(?:User:|User Name:)\\s(?<user>[^\\s,\"]+))"},
+      {"Name": "SmarterMail", "Enabled": true, "Path": "C:\\Program Files\\Smarter Tools\\Smarter Mail\\**\\*.log|C:\\Program Files (x86)\\Smarter Tools\\Smarter Mail\\**\\*.log|C:\\SmarterMail\\logs\\**\\*.log", "Pattern": "\\[(?<ip>[^\\]]+)\\](?:\\[[^\\]]*\\]\\s+).*? (?:login failed|IP is blacklisted|Authentication failed|rsp: 554 Security failure|too many authentication failures|IP blocked by brute force abuse detection rule)"},
+      {"Name": "MailEnable", "Enabled": true, "Path": "C:\\Program Files (x86)\\Mail Enable\\Logging\\SMTP\\SMTP-Activity-*.log|C:\\Program Files\\Mail Enable\\Logging\\SMTP\\SMTP-Activity-*.log|C:\\Program Files (x86)\\Mail Enable\\Logging\\IMAP\\*.log|C:\\Program Files\\Mail Enable\\Logging\\IMAP\\*.log", "Pattern": "(?:SMTP-IN\\s+\\S+\\s+\\S+\\s(?<ip>\\S+)\\s+\\S+\\s+\\S+\\s+\\S+\\s+Invalid Username or Password\\s+\\S+\\s+\\S+\\s+(?<user>\\S+)|IMAP-IN\\s+\\S+\\s+(?<ip>\\S+)\\s+LOGIN\\s+LOGIN\\s+\"(?<user>[^\"]+)\".*?Invalid\\s+username\\s+or\\s+password)"},
+      {"Name": "Apache / Tomcat (403)", "Enabled": true, "Path": "C:\\Program Files\\Tomcat\\logs\\**\\*access_log*.txt|C:\\Apache24\\logs\\access*.log", "Pattern": "^(?<ip>[0-9a-fA-F\\.:]+)\\s.*?\\[.*?\\].*?(?:\\s40[03]\\s(?:-|[0-9]+)|(?:php|md5sum|cgi-bin|joomla).*?\\s40[03]\\s)"},
+      {"Name": "RD Web Access (RDWeb)", "Enabled": true, "Path": "C:\\inetpub\\logs\\LogFiles\\W3SVC1\\**\\*.log", "Pattern": "\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d \\S+ POST /RDWeb/Pages/[^/]+/login\\.aspx \\S+ [0-9]+ - (?<ip>\\S+) .* 200 "},
+      {"Name": "Logs personalizados (formato IPBan)", "Enabled": true, "Path": "C:\\IPBanCustomLogs\\**\\*.log|C:\\ProgramData\\SecUre\\custom-logs\\**\\*.log", "Pattern": "ipban failed login, ip address: (?<ip>[^,\\s]+), source: (?<src>[^,]*), user: (?<user>[^\\s,]*)"}
     ]
   },
   "DDoS": {

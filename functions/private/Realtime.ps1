@@ -22,7 +22,12 @@ function Get-SURealtimeSpec {
     if ($cfg.BruteForce.Enabled) {
         $n = 0
         foreach ($src in @($cfg.BruteForce.Sources)) {
-            if ($src -and $src.Enabled) { & $addId $src.LogName @($src.Id | ForEach-Object { [int]$_ }) "BF:$n" }
+            if ($src -and $src.Enabled) {
+                # Sin número de evento (MySQL, PostgreSQL, formato de IPBan...): todos los eventos del registro (-1)
+                $ids = @($src.Id | Where-Object { $null -ne $_ -and "$_" -ne '' } | ForEach-Object { [int]$_ })
+                if ($ids.Count -eq 0) { $ids = @(-1) }
+                & $addId $src.LogName $ids "BF:$n"
+            }
             $n++
         }
     }
@@ -68,10 +73,13 @@ function Update-SURealtime {
     $i = 0
     foreach ($log in $logs) {
         $ids = @($spec[$log].Keys | Sort-Object)
+        # Un registro con una fuente sin número de evento se vigila entero (una sola suscripción)
+        $groups = @()
+        if ($ids -contains -1) { $groups += , @('*') }
+        else { for ($k = 0; $k -lt $ids.Count; $k += 20) { $groups += , @($ids[$k..([Math]::Min($k + 19, $ids.Count - 1))]) } }
         # XPath limita el número de condiciones: se agrupan de 20 en 20
-        for ($k = 0; $k -lt $ids.Count; $k += 20) {
-            $chunk = $ids[$k..([Math]::Min($k + 19, $ids.Count - 1))]
-            $xp = '*[System[(' + (($chunk | ForEach-Object { "EventID=$_" }) -join ' or ') + ')]]'
+        foreach ($chunk in $groups) {
+            $xp = if ($chunk[0] -eq '*') { '*' } else { '*[System[(' + (($chunk | ForEach-Object { "EventID=$_" }) -join ' or ') + ')]]' }
             try {
                 $q = New-Object System.Diagnostics.Eventing.Reader.EventLogQuery($log, [System.Diagnostics.Eventing.Reader.PathType]::LogName, $xp)
                 $w = New-Object System.Diagnostics.Eventing.Reader.EventLogWatcher($q)
@@ -88,16 +96,6 @@ function Update-SURealtime {
     $sync.RtSignature = $sig
     Write-SULog "Tiempo real activo: $($list.Count) suscripción(es) en $(@($list | ForEach-Object { $_.Log } | Select-Object -Unique).Count) registro(s)."
     return $list.Count
-}
-
-function Get-SURealtimeIp {
-    # IP de un evento de inicio de sesión fallido según la fuente de fuerza bruta (campo o patrón)
-    param($Source, [string]$Xml)
-    $raw = $null
-    if ($Source.Filter -and $Xml -notmatch $Source.Filter) { return $null }
-    if ($Source.Field) { $raw = Get-SUEventDataValue -Xml $Xml -Field $Source.Field }
-    elseif ($Source.Pattern) { $section = Get-SUEventDataSection $Xml; if ($section -match $Source.Pattern) { $raw = $Matches['ip'] } }
-    return (ConvertTo-SUCleanIp $raw)
 }
 
 function Read-SURealtimeEvents {
@@ -119,21 +117,30 @@ function Read-SURealtimeEvents {
         try { $rec = $ev.SourceEventArgs.EventRecord } catch {}
         if (-not $rec) { continue }
         $log = [string]$ev.MessageData
-        $purposes = $null
-        try { $purposes = $sync.RtSpec[$log][[int]$rec.Id] } catch {}
-        if (-not $purposes) { continue }
+        $purposes = @()
+        try { $purposes += @($sync.RtSpec[$log][[int]$rec.Id]) } catch {}
+        try { if ($sync.RtSpec[$log].ContainsKey(-1)) { $purposes += @($sync.RtSpec[$log][-1]) } } catch {}
+        $purposes = @($purposes | Where-Object { $_ })
+        if (-not $purposes.Count) { continue }
         $xml = $null
         foreach ($p in $purposes) {
             switch -Wildcard ($p) {
                 'BF:*' {
                     if (-not $xml) { $xml = $rec.ToXml() }
                     $src = @($bf.Sources)[[int]$p.Substring(3)]
-                    $ip = Get-SURealtimeIp -Source $src -Xml $xml
-                    if (-not $ip) { break }
+                    if ($src.Provider -and @($src.Provider) -notcontains [string]$rec.ProviderName) { break }
+                    $m = Get-SUSourceMatch -Source $src -Xml $xml
+                    if (-not $m) { break }
+                    $ip = $m.Ip
+                    # Usuario trampa o no permitido: se bloquea ya, sin esperar al límite
+                    if ($m.User -and (Get-SUUserVerdict -Users @($m.User)) -in 'Trampa', 'Ajeno') { $todo.BruteForce = $true; break }
                     $l = $sync.RtFails[$ip]
                     if (-not $l) { $l = New-Object System.Collections.Generic.List[datetime]; $sync.RtFails[$ip] = $l }
-                    $l.Add((Get-Date))
-                    $cut = (Get-Date).AddMinutes(-$win)
+                    $now = Get-Date
+                    # El mismo intento anotado en dos registros cuenta una vez
+                    if ($l.Count -and ($now - $l[$l.Count - 1]).TotalSeconds -lt [Math]::Max(0, [int]$bf.DedupeSeconds)) { break }
+                    $l.Add($now)
+                    $cut = $now.AddMinutes(-$win)
                     while ($l.Count -and $l[0] -lt $cut) { $l.RemoveAt(0) }
                     if ($l.Count -ge [int]$bf.Threshold) { $todo.BruteForce = $true; $sync.RtFails.Remove($ip) }
                 }
@@ -191,6 +198,9 @@ function Wait-SURealtime {
             $sync.RtLast.FAST = Get-Date
             Invoke-SUStep 'DDoS' { Invoke-SUDdosScan } | Out-Null
             Invoke-SUStep 'Escaneo de puertos' { Invoke-SUPortScanScan } | Out-Null
+            # Archivos de log (Exchange, IIS, correo...): si hay fallos nuevos se decide al momento
+            $nLog = Invoke-SUStep 'Archivos de log' { Invoke-SULogFileScan }
+            if ([int](@($nLog)[-1]) -gt 0) { $sync.RtLast.BF = Get-Date; Invoke-SUStep 'Fuerza bruta (logs)' { Invoke-SUBruteForceScan -SkipSlow } | Out-Null }
         }
         if ($sync.VtQueue -and $sync.VtQueue.Count) { Invoke-SUStep 'VirusTotal' { Invoke-SUVtQueue -MaxSeconds 3 } | Out-Null }
         # Tras cualquier análisis el estado vuelve a "en espera" (y el latido se renueva cada 15 s)

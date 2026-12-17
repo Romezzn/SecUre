@@ -13,7 +13,9 @@ function Get-SUWhitelist {
 function Add-SUWhitelist {
     param([Parameter(Mandatory)][string]$Address, [string]$Comment = '')
     $clean = ConvertTo-SUCleanNetwork $Address
-    if (-not $clean) { throw "Dirección o red no válida: $Address" }
+    # También un nombre DNS (p. ej. una IP dinámica de casa: micasa.duckdns.org); se resuelve cada 5 minutos
+    if (-not $clean -and (Test-SUHostName $Address)) { $clean = $Address.Trim().TrimEnd('.').ToLowerInvariant() }
+    if (-not $clean) { throw "Dirección, red o nombre DNS no válido: $Address" }
     $added = Invoke-SULocked {
         $wl = Get-SUWhitelist
         $entries = @($wl.Entries | Where-Object { $_ })
@@ -25,7 +27,8 @@ function Add-SUWhitelist {
     if ($added) {
         Write-SULog "Excepción agregada: $clean ($Comment)"
         # Si estaba bloqueada, se desbloquea al momento
-        $blocked = @((Get-SUBlockList).Entries | Where-Object { $_ -and ((Test-SUIpInNetwork -Ip (($_.Ip -split '/')[0]) -Network $clean) -or $_.Ip -eq $clean) })
+        $nets = if (Test-SUHostName $clean) { @(Resolve-SUHostAddresses $clean -Force) } else { @($clean) }
+        $blocked = @((Get-SUBlockList).Entries | Where-Object { $e = $_; $e -and @($nets | Where-Object { (Test-SUIpInNetwork -Ip (($e.Ip -split '/')[0]) -Network $_) -or $e.Ip -eq $_ }).Count })
         if ($blocked.Count -gt 0) { Remove-SUBlock -Ip @($blocked | ForEach-Object { $_.Ip }) | Out-Null }
     }
     return $added
@@ -54,6 +57,32 @@ function Get-SUBlockList {
 function Save-SUBlockList {
     param([Parameter(Mandatory)]$Data)
     Write-SUJson -Path (Get-SUPath 'Blocked') -Object ([ordered]@{ Entries = @($Data.Entries | Where-Object { $_ }); Offenses = $Data.Offenses })
+}
+
+function ConvertTo-SUDurationText {
+    param([int]$Minutes)
+    if ($Minutes -le 0) { return 'permanente' }
+    if ($Minutes % 1440 -eq 0) { $d = $Minutes / 1440; return $(if ($d -eq 1) { '1 día' } else { "$d días" }) }
+    if ($Minutes % 60 -eq 0) { return "$($Minutes / 60) h" }
+    return "$Minutes min"
+}
+
+function Invoke-SUBanHook {
+    <#
+      Ejecuta el programa configurado al bloquear (Firewall.RunOnBan) o desbloquear (Firewall.RunOnUnban) una IP.
+      Marcadores: {ip} y {source}. La IP ya está validada, así que no puede inyectar órdenes.
+    #>
+    param([ValidateSet('Ban', 'Unban')][string]$Kind, [string[]]$Ip, [string]$Source = '')
+    $cmd = [string](Get-SUConfig).Firewall."RunOn$Kind"
+    if ([string]::IsNullOrWhiteSpace($cmd)) { return }
+    $src = $Source -replace '[^\w \-\.]', ''
+    foreach ($one in @($Ip | Where-Object { $_ } | Select-Object -First 200)) {
+        $clean = ConvertTo-SUCleanNetwork $one
+        if (-not $clean) { continue }
+        $line = $cmd.Replace('{ip}', $clean).Replace('{source}', $src)
+        try { Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList '/d', '/c', $line -WindowStyle Hidden -ErrorAction Stop | Out-Null }
+        catch { Write-SULog "No se pudo ejecutar el programa al $(if ($Kind -eq 'Ban') { 'bloquear' } else { 'desbloquear' }) $clean : $($_.Exception.Message)" -Level Error }
+    }
 }
 
 function Add-SUBlock {
@@ -94,6 +123,12 @@ function Add-SUBlock {
         $data.Offenses | Add-Member -NotePropertyName $clean -NotePropertyValue $count -Force
         $mins = $Minutes
         $note = ''
+        # Reincidencia: la 2.ª vez y siguientes se usan las duraciones de RepeatBlockMinutes (la última se repite)
+        $rep = @($cfg.BruteForce.RepeatBlockMinutes | Where-Object { $null -ne $_ -and "$_" -ne '' } | ForEach-Object { [int]$_ })
+        if ($Escalate -and $count -ge 2 -and $rep.Count -gt 0 -and $Minutes -gt 0) {
+            $mins = $rep[[Math]::Min($count - 2, $rep.Count - 1)]
+            $note = " (reincidente: $count.ª vez -> $(ConvertTo-SUDurationText $mins))"
+        }
         if ($Escalate -and [int]$cfg.BruteForce.PermanentAfter -gt 0 -and $count -ge [int]$cfg.BruteForce.PermanentAfter) {
             $mins = 0; $note = " (reincidente: $count bloqueos -> permanente)"
         }
@@ -108,7 +143,7 @@ function Add-SUBlock {
         $d.Cuando = if ($Details -and $Details.Cuando) { "$($Details.Cuando)`nBloqueada: $(ConvertTo-SUDateText (Get-SUNowText))" } else { "Bloqueada: $(ConvertTo-SUDateText (Get-SUNowText))" }
         $d.Como = if ($Details -and $Details.Como) { [string]$Details.Como } else { '' }
         $d.PorQue = if ($Details -and $Details.PorQue) { [string]$Details.PorQue } else { [string]$Reason }
-        if ($note) { $d.PorQue += "`nEs reincidente: es su bloqueo número $count, por eso pasa a ser permanente." }
+        if ($note) { $d.PorQue += $(if ($mins -eq 0) { "`nEs reincidente: es su bloqueo número $count, por eso pasa a ser permanente." } else { "`nEs reincidente: es su bloqueo número $count, por eso dura $(ConvertTo-SUDurationText $mins)." }) }
         $d.Accion = "Bloqueada $dur (regla SecUre-Block del Firewall de Windows). Veces bloqueada: $count."
         $d.Recomendacion = if ($Details -and $Details.Recomendacion) { [string]$Details.Recomendacion } else { 'Si es una IP legítima, usa "Desbloquear y añadir a excepciones".' }
         if ($Details -and $Details.Datos) { $d.Datos = [string]$Details.Datos }
@@ -129,6 +164,7 @@ function Add-SUBlock {
     }
     if (-not $result) { return $false }
     if (-not $NoSync) { Sync-SUBlockRules }
+    Invoke-SUBanHook -Kind Ban -Ip $clean -Source $Source
     if (-not $Quiet) {
         $dur = if ($result.Expires) { "hasta $(ConvertTo-SUDateText $result.Expires)" } else { 'permanente' }
         $where = if ($result.Country -and $result.Country -ne 'ZZ') { " ($(Get-SUCountryLabel $result.Country))" } else { '' }
@@ -153,6 +189,7 @@ function Remove-SUBlock {
         $external = @($gone | Where-Object { $_.PSObject.Properties['ExternalRules'] -and $_.ExternalRules })
         if ($external.Count) { Remove-SUExternalRuleAddress -Entries $external }
         if (-not $NoSync) { Sync-SUBlockRules }
+        Invoke-SUBanHook -Kind Unban -Ip @($gone | ForEach-Object { [string]$_.Ip })
         Write-SULog ("Desbloqueadas {0} dirección(es): {1}" -f $removed, (($Ip | Select-Object -First 10) -join ', '))
     }
     return $removed

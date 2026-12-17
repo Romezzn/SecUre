@@ -114,11 +114,42 @@ function Get-SULocalAddresses {
     return $script:SULocalAddrCache
 }
 
+function Test-SUHostName {
+    # ¿Es un nombre DNS (y no una IP ni una red)?
+    param([string]$Name)
+    if ([string]::IsNullOrWhiteSpace($Name)) { return $false }
+    $n = $Name.Trim().TrimEnd('.')
+    if ($n -match '^[\d\.:/\-]+$' -or $n.Contains(':')) { return $false }
+    return ($n -match '^(?=.{1,253}$)([a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$')
+}
+
+function Resolve-SUHostAddresses {
+    # IPs de un nombre DNS, guardadas 5 minutos (si falla la resolución se usan las últimas conocidas)
+    param([string]$Name, [switch]$Force)
+    if (-not $script:SUDnsCache) { $script:SUDnsCache = @{} }
+    $key = $Name.ToLowerInvariant()
+    $c = $script:SUDnsCache[$key]
+    if (-not $Force -and $c -and ((Get-Date) - $c.Time).TotalMinutes -lt 5) { return @($c.Ips) }
+    $ips = @()
+    try {
+        $task = [Net.Dns]::GetHostAddressesAsync($key)
+        if ($task.Wait(3000)) { $ips = @($task.Result | ForEach-Object { ConvertTo-SUCleanIp $_.ToString() } | Where-Object { $_ } | Select-Object -Unique) }
+    } catch {}
+    if ($ips.Count -eq 0 -and $c) { $ips = @($c.Ips) }
+    if ($ips.Count -eq 0) { Write-SULog "Excepción por nombre: no se pudo resolver $key." -Level Warning }
+    $script:SUDnsCache[$key] = @{ Ips = $ips; Time = (Get-Date) }
+    return @($ips)
+}
+
 function Get-SUProtectedNetworks {
     # Redes que NUNCA se bloquean: excepciones del usuario + IPs propias + loopback (+ privadas si está activado)
     $cfg = Get-SUConfig
     $nets = New-Object System.Collections.Generic.List[string]
-    foreach ($e in @((Get-SUWhitelist).Entries | Where-Object { $_ })) { if ($e.Address) { $nets.Add([string]$e.Address) } }
+    foreach ($e in @((Get-SUWhitelist).Entries | Where-Object { $_ })) {
+        if (-not $e.Address) { continue }
+        if (Test-SUHostName ([string]$e.Address)) { foreach ($a in (Resolve-SUHostAddresses ([string]$e.Address))) { $nets.Add($a) } }
+        else { $nets.Add([string]$e.Address) }
+    }
     foreach ($a in (Get-SULocalAddresses)) { $nets.Add($a) }
     foreach ($n in '127.0.0.0/8', '::1', '0.0.0.0/8', '224.0.0.0/4', '255.255.255.255') { $nets.Add($n) }
     if ($cfg.Firewall.ProtectPrivateRanges) {

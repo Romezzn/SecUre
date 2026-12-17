@@ -149,6 +149,8 @@ function Sync-SUConfigToUiCore {
     $i = 0
     foreach ($cb in $sync.IntrusionEventsPanel.Children) { $cb.IsChecked = [bool]$cfg.Intrusion.Events[$i].Enabled; $i++ }
     $i = 0
+    foreach ($cb in $sync.LogFilesPanel.Children) { $cb.IsChecked = [bool]$cfg.BruteForce.LogFiles[$i].Enabled; $i++ }
+    $i = 0
     foreach ($cb in $sync.FeedsPanel.Children) { $cb.IsChecked = [bool]$cfg.Feeds.Lists[$i].Enabled; $i++ }
     $sel = @($cfg.Geo.Countries | ForEach-Object { ([string]$_).ToUpper() })
     foreach ($cb in $sync.CountryPanel.Children) { $cb.IsChecked = ($sel -contains [string]$cb.Tag) }
@@ -191,6 +193,8 @@ function Set-SUConfigFromPanels {
     $i = 0
     foreach ($cb in $sync.IntrusionEventsPanel.Children) { $Config.Intrusion.Events[$i].Enabled = [bool]$cb.IsChecked; $i++ }
     $i = 0
+    foreach ($cb in $sync.LogFilesPanel.Children) { $Config.BruteForce.LogFiles[$i].Enabled = [bool]$cb.IsChecked; $i++ }
+    $i = 0
     foreach ($cb in $sync.FeedsPanel.Children) { $Config.Feeds.Lists[$i].Enabled = [bool]$cb.IsChecked; $i++ }
     $Config.Geo.Countries = @($sync.CountryPanel.Children | Where-Object { $_.IsChecked } | ForEach-Object { [string]$_.Tag })
 }
@@ -218,6 +222,8 @@ function Save-SUControlNow {
             foreach ($cb in $sync.BruteSourcesPanel.Children) { $cfg.BruteForce.Sources[$i].Enabled = [bool]$cb.IsChecked; $i++ }
             $i = 0
             foreach ($cb in $sync.IntrusionEventsPanel.Children) { $cfg.Intrusion.Events[$i].Enabled = [bool]$cb.IsChecked; $i++ }
+            $i = 0
+            foreach ($cb in $sync.LogFilesPanel.Children) { $cfg.BruteForce.LogFiles[$i].Enabled = [bool]$cb.IsChecked; $i++ }
         } else { Set-SUConfigFromControl -Config $cfg -Name $Name }
         Save-SUConfig -Config $cfg
         if ($Name -eq 'cfg_Ui_StartAtLogon' -and (Test-Path (Get-SUEngineScriptPath))) {
@@ -240,7 +246,7 @@ function Register-SUAutoSave {
             'TextBox' { $ctrl.Add_LostFocus({ param($s, $e) Save-SUControlNow -Name $s.Name }) }
         }
     }
-    foreach ($panel in @($sync.BruteSourcesPanel, $sync.IntrusionEventsPanel)) {
+    foreach ($panel in @($sync.BruteSourcesPanel, $sync.IntrusionEventsPanel, $sync.LogFilesPanel)) {
         foreach ($cb in @($panel.Children)) { $cb.Add_Click({ Save-SUControlNow -Panels }) }
     }
 }
@@ -279,6 +285,11 @@ function Initialize-SUPanels {
     foreach ($ev in @($cfg.Intrusion.Events)) {
         $tip = "[$($ev.Severity)] Registro: $($ev.LogName)  |  Eventos: $(@($ev.Id) -join ', ')"
         [void]$sync.IntrusionEventsPanel.Children.Add((New-SUCheckBox -Text $ev.Name -Tag $i -ToolTip $tip)); $i++
+    }
+    $i = 0
+    foreach ($lf in @($cfg.BruteForce.LogFiles)) {
+        $tip = "Archivos: $(([string]$lf.Path) -replace '\|', "`n")"
+        [void]$sync.LogFilesPanel.Children.Add((New-SUCheckBox -Text $lf.Name -Tag $i -ToolTip $tip)); $i++
     }
     $i = 0
     foreach ($f in @($cfg.Feeds.Lists)) {
@@ -541,7 +552,9 @@ function Show-SUDetail {
 
 function Update-SUWhitelistGrid {
     $sync.WhitelistGrid.ItemsSource = @((Get-SUWhitelist).Entries | Where-Object { $_ } | ForEach-Object {
-            [pscustomobject]@{ Address = $_.Address; Comment = $_.Comment; Added = (ConvertTo-SUDateText $_.Added) } })
+            $com = [string]$_.Comment
+            if (Test-SUHostName ([string]$_.Address)) { $ips = @(Resolve-SUHostAddresses ([string]$_.Address)); $com = "$com [IP ahora: $(if ($ips) { $ips -join ', ' } else { 'no se resuelve' })]".Trim() }
+            [pscustomobject]@{ Address = $_.Address; Comment = $com; Added = (ConvertTo-SUDateText $_.Added) } })
     $sync.ProcessGrid.ItemsSource = @((Get-SUProcessExclusions).Entries | Where-Object { $_ } | ForEach-Object {
             [pscustomobject]@{ Path = $_.Path; Comment = $_.Comment; Added = (ConvertTo-SUDateText $_.Added) } })
 }
@@ -954,5 +967,19 @@ function Hide-SUToTray {
     if (-not $sync.TrayHintShown -and $sync.Tray) {
         $sync.TrayHintShown = $true
         $sync.Tray.ShowBalloonTip(6000, 'SecUre sigue en segundo plano', 'Está aquí, junto al reloj. Clic para abrirlo; clic derecho > Salir para cerrarlo del todo. El motor protege el servidor aunque cierres SecUre.', [System.Windows.Forms.ToolTipIcon]::Info)
+    }
+}
+
+# --------------------------------------------- IPBan ---------------------------------------------
+
+function Update-SUIPBanPanel {
+    # Si IPBan está instalado (o quedan reglas suyas) se muestra la opción de pasarse a SecUre
+    Invoke-SUBackground -ScriptBlock { Get-SUIPBanInfo } -OnComplete {
+        param($r, $e)
+        $i = @($r)[-1]
+        if ($e -or -not $i -or (-not $i.Installed -and -not $i.Blocked)) { $sync.IPBanPanel.Visibility = 'Collapsed'; return }
+        $state = if ($i.Running) { 'en marcha' } elseif ($i.ServiceName) { 'instalado (detenido)' } else { 'sus reglas siguen en el Firewall' }
+        $sync.IPBanText.Text = "IPBan: $state, $($i.Blocked) IP(s) bloqueadas por sus reglas. SecUre hace lo mismo: importa sus datos y desactívalo para no tener dos programas bloqueando a la vez."
+        $sync.IPBanPanel.Visibility = 'Visible'
     }
 }
