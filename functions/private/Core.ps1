@@ -36,9 +36,29 @@ function Get-SUEmbeddedConfig {
 
 function Read-SUJson {
     param([Parameter(Mandatory)][string]$Path, $Default = $null)
-    if (-not (Test-Path -LiteralPath $Path)) { return $Default }
+    if (-not [IO.File]::Exists($Path)) {
+        # Puede estar justo en mitad de un reemplazo de otro proceso: se mira otra vez un instante después
+        $seen = $false
+        foreach ($wait in 20, 40, 80) { Start-Sleep -Milliseconds $wait; if ([IO.File]::Exists($Path)) { $seen = $true; break } }
+        if (-not $seen) { return $Default }
+    }
     try {
-        $raw = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
+        # Lectura que deja a otro proceso reemplazar el archivo a la vez (el motor guarda mientras la ventana lee)
+        $raw = $null
+        for ($try = 1; $null -eq $raw; $try++) {
+            $fs = $null
+            try {
+                $fs = New-Object IO.FileStream($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+                $sr = New-Object IO.StreamReader($fs, [Text.Encoding]::UTF8)
+                $raw = $sr.ReadToEnd()
+            } catch [System.IO.FileNotFoundException] {
+                if ($try -ge 5) { return $Default }
+                Start-Sleep -Milliseconds (30 * $try)
+            } catch {
+                if ($try -ge 5) { throw }
+                Start-Sleep -Milliseconds (30 * $try)
+            } finally { if ($fs) { $fs.Dispose() } }
+        }
         if ([string]::IsNullOrWhiteSpace($raw)) { return $Default }
         return ($raw | ConvertFrom-Json)
     } catch {
@@ -50,9 +70,23 @@ function Read-SUJson {
 function Write-SUJson {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)]$Object)
     $json = ConvertTo-Json -InputObject $Object -Depth 12
-    $tmp = "$Path.$PID.tmp"
+    # Nombre temporal único: en el motor varios hilos (mismo PID) pueden guardar el mismo archivo a la vez
+    $tmp = "$Path.$PID.$([guid]::NewGuid().ToString('N').Substring(0, 8)).tmp"
     [IO.File]::WriteAllText($tmp, $json, (New-Object Text.UTF8Encoding($false)))
-    Move-Item -LiteralPath $tmp -Destination $Path -Force
+    # Reemplazo atómico (File.Replace); si el destino aún no existe, File.Move. Reintentos si otro lo tiene abierto.
+    for ($try = 1; ; $try++) {
+        try {
+            # [NullString]::Value: sin copia de seguridad (con $null PowerShell pasaría "" y falla)
+            if ([IO.File]::Exists($Path)) { [IO.File]::Replace($tmp, $Path, [NullString]::Value) } else { [IO.File]::Move($tmp, $Path) }
+            return
+        } catch {
+            if ($try -ge 8) {
+                try { [IO.File]::Delete($tmp) } catch {}
+                throw
+            }
+            Start-Sleep -Milliseconds (40 * $try)
+        }
+    }
 }
 
 function Test-SUIsObject {
@@ -144,7 +178,7 @@ function Write-SULog {
         $dir = Split-Path $path
         if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
         if ((Test-Path $path) -and ((Get-Item $path).Length -gt 10MB)) {
-            Move-Item -LiteralPath $path -Destination "$path.1" -Force
+            try { if ([IO.File]::Exists("$path.1")) { [IO.File]::Replace($path, "$path.1", [NullString]::Value) } else { [IO.File]::Move($path, "$path.1") } } catch {}
         }
         [IO.File]::AppendAllText($path, $line + [Environment]::NewLine, (New-Object Text.UTF8Encoding($false)))
     } catch {}

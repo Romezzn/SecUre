@@ -108,7 +108,8 @@ function Set-SUHeartbeat {
     # Solo lo escribe el proceso del motor: un ciclo lanzado desde la ventana no debe hacerlo parecer vivo.
     param([string]$Step)
     if ($sync.Mode -ne 'Engine' -or $global:SUBackgroundJob) { return }
-    Update-SUState @{ Heartbeat = (Get-SUNowText); CurrentStep = $Step }
+    # Un fallo al guardar el latido nunca debe parar el ciclo (se reintenta en el siguiente paso)
+    try { Update-SUState @{ Heartbeat = (Get-SUNowText); CurrentStep = $Step } } catch { Write-SULog "No se pudo guardar el latido: $($_.Exception.Message)" -Level Warning }
 }
 
 function Invoke-SUStep {

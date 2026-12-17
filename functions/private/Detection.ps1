@@ -56,14 +56,35 @@ function Get-SUSourceMatch {
     return @{ Ip = $ip; User = (Format-SUUserName $user) }
 }
 
-function Get-SUSourceFilter {
-    # Filtro de Get-WinEvent de una fuente (sin Id = cualquier evento del registro, opcionalmente de un proveedor)
-    param($Source, [datetime]$Start)
-    $filter = @{ LogName = $Source.LogName; StartTime = $Start }
+function Test-SUEventLogExists {
+    # ¿Existe el registro en este equipo? (lista en caché 10 minutos)
+    param([string]$LogName)
+    if (-not $script:SULogNames -or ((Get-Date) - $script:SULogNamesAt).TotalMinutes -ge 10) {
+        $set = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+        try { foreach ($n in [System.Diagnostics.Eventing.Reader.EventLogSession]::GlobalSession.GetLogNames()) { [void]$set.Add($n) } } catch {}
+        $script:SULogNames = $set; $script:SULogNamesAt = Get-Date
+    }
+    if ($script:SULogNames.Count -eq 0) { return $true }
+    return $script:SULogNames.Contains($LogName)
+}
+
+function Get-SUSourceEvents {
+    <#
+      Eventos de una fuente de fuerza bruta desde Start. Se consulta con XPath: filtrar por proveedor con
+      -FilterHashtable falla ("El parámetro no es correcto") si ese programa (MySQL, Exchange...) no está instalado.
+      Un registro que no existe devuelve una lista vacía.
+    #>
+    param($Source, [datetime]$Start, [int]$MaxEvents = 20000)
+    $log = [string]$Source.LogName
+    if (-not $log -or -not (Test-SUEventLogExists $log)) { return @() }
+    $ms = [int64][Math]::Max(1000, ((Get-Date) - $Start).TotalMilliseconds)
+    $cond = @("TimeCreated[timediff(@SystemTime) <= $ms]")
     $ids = @($Source.Id | Where-Object { $null -ne $_ -and "$_" -ne '' } | ForEach-Object { [int]$_ })
-    if ($ids.Count) { $filter.Id = $ids }
-    if ($Source.Provider) { $filter.ProviderName = @($Source.Provider | ForEach-Object { [string]$_ }) }
-    return $filter
+    if ($ids.Count) { $cond += '(' + (($ids | ForEach-Object { "EventID=$_" }) -join ' or ') + ')' }
+    $provs = @($Source.Provider | Where-Object { $_ } | ForEach-Object { ([string]$_).Replace("'", '') })
+    if ($provs.Count) { $cond += 'Provider[' + (($provs | ForEach-Object { "@Name='$_'" }) -join ' or ') + ']' }
+    $xp = '*[System[' + ($cond -join ' and ') + ']]'
+    return @(Get-WinEvent -LogName $log -FilterXPath $xp -MaxEvents $MaxEvents -ErrorAction SilentlyContinue)
 }
 
 function Get-SULastSuccessfulLogons {
@@ -105,10 +126,16 @@ function Get-SUFailedLogonStats {
         if ($User -and $r.Users.Count -lt 10) { [void]$r.Users.Add($User) }
     }
     foreach ($src in @($bf.Sources | Where-Object { $_ -and ($AllSources -or $_.Enabled) })) {
-        $events = @(Get-WinEvent -FilterHashtable (Get-SUSourceFilter -Source $src -Start $Start) -MaxEvents $MaxEvents -ErrorAction SilentlyContinue)
-        foreach ($e in $events) {
-            $m = Get-SUSourceMatch -Source $src -Xml $e.ToXml()
-            if ($m) { & $add $m.Ip $e.TimeCreated $m.User $src.Name }
+        # Cada fuente por separado: si una falla, las demás siguen protegiendo
+        try {
+            foreach ($e in (Get-SUSourceEvents -Source $src -Start $Start -MaxEvents $MaxEvents)) {
+                $m = Get-SUSourceMatch -Source $src -Xml $e.ToXml()
+                if ($m) { & $add $m.Ip $e.TimeCreated $m.User $src.Name }
+            }
+        } catch {
+            $k = "BF-$($src.Name)"
+            if (-not $script:SUSourceErrors) { $script:SUSourceErrors = @{} }
+            if (-not $script:SUSourceErrors.ContainsKey($k)) { $script:SUSourceErrors[$k] = $true; Write-SULog "Fuerza bruta: no se puede leer '$($src.Name)': $($_.Exception.Message)" -Level Warning }
         }
     }
     # Fallos leídos de archivos de log (los guarda el motor al leerlos)

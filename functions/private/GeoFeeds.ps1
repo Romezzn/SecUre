@@ -10,7 +10,7 @@ function Get-SUCountryList {
 
 function Get-SURemoteFile {
     # Descarga a un archivo con caché: si falla la descarga y hay copia previa, se usa la copia.
-    param([Parameter(Mandatory)][string]$Url, [Parameter(Mandatory)][string]$Path, [switch]$UseCache)
+    param([Parameter(Mandatory)][string]$Url, [Parameter(Mandatory)][string]$Path, [switch]$UseCache, [switch]$Optional)
     if ($UseCache -and (Test-Path $Path)) { return $true }
     try {
         $tmp = "$Path.download"
@@ -18,6 +18,13 @@ function Get-SURemoteFile {
         if ((Get-Item $tmp).Length -gt 0) { Move-Item -LiteralPath $tmp -Destination $Path -Force }
         return $true
     } catch {
+        # -Optional: un 404 significa "no hay datos" (p. ej. países sin rangos IPv6); se guarda vacío y no es un aviso
+        $code = 0; try { $code = [int]$_.Exception.Response.StatusCode } catch {}
+        if ($Optional -and $code -eq 404) {
+            [IO.File]::WriteAllText($Path, '')
+            Write-SULog "Sin datos en $Url (el origen no tiene esa lista)." -Level Debug
+            return $true
+        }
         Write-SULog "Descarga fallida $Url : $($_.Exception.Message)" -Level Warning
         return (Test-Path $Path)
     }
@@ -49,7 +56,7 @@ function Get-SUCountryNetworks {
     if (Get-SURemoteFile -Url ($cfg.Geo.SourceUrlV4 -f $cc) -Path $f4 -UseCache:$UseCache) { $nets += ConvertFrom-SUNetList -Path $f4 }
     if ($cfg.Geo.IncludeIPv6) {
         $f6 = Join-Path $dir "$cc.v6.zone"
-        if (Get-SURemoteFile -Url ($cfg.Geo.SourceUrlV6 -f $cc) -Path $f6 -UseCache:$UseCache) { $nets += ConvertFrom-SUNetList -Path $f6 }
+        if (Get-SURemoteFile -Url ($cfg.Geo.SourceUrlV6 -f $cc) -Path $f6 -UseCache:$UseCache -Optional) { $nets += ConvertFrom-SUNetList -Path $f6 }
     }
     return $nets
 }

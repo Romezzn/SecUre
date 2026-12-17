@@ -99,6 +99,11 @@ function Invoke-SUBackground {
             $result = $null; $err = $null
             try { $result = $job.PS.EndInvoke($job.Handle) } catch { $err = $_.Exception.InnerException.Message; if (-not $err) { $err = $_.Exception.Message } }
             if (-not $err -and $job.PS.Streams.Error.Count -gt 0) { $err = ($job.PS.Streams.Error | Select-Object -First 3 | ForEach-Object { $_.ToString() }) -join "`n" }
+            # Dónde ocurrió (función y línea), solo en el registro, para poder localizar el fallo
+            foreach ($er in @($job.PS.Streams.Error | Select-Object -First 3)) {
+                $where = (([string]$er.ScriptStackTrace) -split "`r?`n" | Select-Object -First 3) -join ' <- '
+                if ($where) { Write-SULog "Ventana (detalle): $($er.ToString()) | en $where" -Level Debug }
+            }
             Stop-SURunspaceJob $job
             Set-SUBusy $false
             if ($err) { Set-SUStatus "Error: $err"; Write-SUUiError -Text $err } else { Set-SUStatus 'Listo.' }

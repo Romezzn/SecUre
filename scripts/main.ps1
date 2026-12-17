@@ -215,9 +215,12 @@ $sync.BtnIPBanImport.Add_Click({
         $withSettings = Confirm-SU "¿Importar también sus ajustes?`n`n(intentos antes de bloquear y en qué periodo, duraciones de bloqueo, usuarios permitidos y programa al bloquear)`n`nSi respondes No, SecUre mantiene los suyos."
         Invoke-SUBackground -BusyText 'Importando de IPBan...' -ArgumentList @($withSettings) -ScriptBlock { param($w) Import-SUIPBan -Settings:$w } -OnComplete {
             param($r, $e)
-            if ($e) { return }
+            $txt = @($r | Where-Object { $_ -is [string] -and $_ -like 'Importado de IPBan*' })[-1]
+            # Sin resumen = la importación no terminó (el error ya se ha mostrado); con resumen se sigue aunque hubiera avisos
+            if (-not $txt) { return }
             Sync-SUConfigToUi; Update-SUBlocksGrid; Update-SUWhitelistGrid; Update-SUDashboard
-            if (Confirm-SU "$(@($r)[-1])`n`n¿Desactivar IPBan ahora? Se detiene su servicio y se quitan sus reglas de bloqueo (SecUre ya bloquea esas IPs). Después podrás desinstalarlo.") {
+            if ($e) { $txt += "`n`n(Hubo avisos durante la importación; están en el Registro.)" }
+            if (Confirm-SU "$txt`n`n¿Desactivar IPBan ahora? Se detiene su servicio y se quitan sus reglas de bloqueo (SecUre ya bloquea esas IPs). Después podrás desinstalarlo.") {
                 Invoke-SUBackground -BusyText 'Desactivando IPBan...' -ScriptBlock { Disable-SUIPBan } -OnComplete { param($r2, $e2) if (-not $e2) { Show-SUMessage (@($r2)[-1]) }; Update-SUBlocksGrid; Update-SUIPBanPanel }
             } else { Update-SUIPBanPanel }
         }
@@ -562,7 +565,7 @@ $sync.BtnPersistVt.Add_Click({
             param($r, $e)
             if ($e) { Show-SUMessage $e -Icon Warning; return }
             $res = @($r)[-1]
-            foreach ($row in @($sync.PersistGrid.ItemsSource)) { if ($res.ContainsKey($row.Path)) { $row.VirusTotal = $res[$row.Path] } }
+            foreach ($row in @($sync.PersistGrid.ItemsSource)) { if ($row.Path -and $res.ContainsKey([string]$row.Path)) { $row.VirusTotal = $res[[string]$row.Path] } }
             $sync.PersistGrid.Items.Refresh()
             Update-SUMalwareTab
         }
